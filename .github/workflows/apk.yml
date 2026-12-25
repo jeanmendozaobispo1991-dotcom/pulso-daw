@@ -1,0 +1,40 @@
+name: Compilar APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: apk
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar herramientas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk-headless
+      - name: Preparar la firma
+        id: firma
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -di > pulso.keystore; keytool -list -keystore pulso.keystore -storepass pulsodaw > /dev/null; echo "ok=si" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Falta el secreto KEYSTORE_B64: este APK lleva una firma temporal y no se instala encima de la app anterior. No se publica en Releases."; fi
+      - name: Compilar
+        run: |
+          sed -i -E "s/versionCode=\"[0-9]+\"/versionCode=\"$((100 + GITHUB_RUN_NUMBER))\"/" AndroidManifest.xml
+          sh build.sh
+          test -s Pulso.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulso
+          path: Pulso.apk
+      - name: Publicar en Releases
+        if: steps.firma.outputs.ok == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oP 'versionName="\K[^"]+' AndroidManifest.xml)
+          gh release create "v$V-$GITHUB_RUN_NUMBER" Pulso.apk --title "Pulso $V ($GITHUB_RUN_NUMBER)" --notes "Descarga Pulso.apk y ábrelo en tu Android." --target "$GITHUB_SHA"

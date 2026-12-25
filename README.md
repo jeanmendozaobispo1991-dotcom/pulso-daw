@@ -1,0 +1,15 @@
+# Pulso
+
+DAW para Android con Channel Rack, piano roll, Playlist y Mixer. Cada sonido tiene su canal de mezcla automático. Graba voz, importa audio y exporta a WAV.
+
+- `assets/index.html`: toda la app (interfaz y motor de sonido con Web Audio).
+- `src/app/pulso/Main.java`: contenedor Android (micrófono, importar audio, guardar en Descargas).
+- `build.sh`: compila `Pulso.apk` en Ubuntu o Debian. Los requisitos están al inicio del archivo.
+
+Requiere Android 10 o superior.
+
+`pulso.keystore` firma la app. Guárdalo: sin él, una versión nueva no se instala sobre la anterior. No lo subas a GitHub (ya está en `.gitignore`).
+
+## Compilar en GitHub
+
+Cada cambio en `main` compila la app y publica `Pulso.apk` en Releases. La firma va en el secreto `KEYSTORE_B64` (Settings > Secrets and variables > Actions): es el contenido de `pulso.keystore` en base64.
