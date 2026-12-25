@@ -1,6 +1,6 @@
 # Pulso
 
-DAW para Android con Channel Rack, piano roll, Playlist y Mixer. Cada sonido tiene su canal de mezcla automático. Graba voz, importa audio y exporta a WAV.
+DAW para Android con Channel Rack, piano roll, Playlist, Mixer con efectos y un sintetizador con 30 presets. Cada sonido tiene su canal de mezcla automático. Graba voz, importa audio y exporta a WAV.
 
 - `assets/index.html`: toda la app (interfaz y motor de sonido con Web Audio).
 - `src/app/pulso/Main.java`: contenedor Android (micrófono, importar audio, guardar en Descargas).
