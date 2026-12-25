@@ -13,3 +13,7 @@ Requiere Android 10 o superior.
 ## Compilar en GitHub
 
 Cada cambio en `main` compila la app y publica `Pulso.apk` en Releases. La firma va en el secreto `KEYSTORE_B64` (Settings > Secrets and variables > Actions): es el contenido de `pulso.keystore` en base64.
+
+## Créditos
+
+Iconos de [Lucide](https://github.com/lucide-icons/lucide) (ISC) y tipografía [Barlow](https://github.com/jpt/barlow) (OFL 1.1). Licencias completas en `assets/licencias.txt`.
