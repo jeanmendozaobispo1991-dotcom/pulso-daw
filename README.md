@@ -3,7 +3,7 @@
 DAW para Android con Channel Rack, piano roll, Playlist, Mixer con efectos y un sintetizador con 30 presets. Cada sonido tiene su canal de mezcla automático. Graba voz, importa audio y exporta a WAV.
 
 - `assets/index.html`: toda la app (interfaz y motor de sonido con Web Audio).
-- `src/app/pulso/Main.java`: contenedor Android (micrófono, importar audio, guardar en Descargas).
+- `src/app/pulso/Main.java`: contenedor Android (micrófono, lista y escucha de audios del celular, guardar en Descargas).
 - `build.sh`: compila `Pulso.apk` en Ubuntu o Debian. Los requisitos están al inicio del archivo.
 
 Requiere Android 10 o superior.
