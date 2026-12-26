@@ -37,7 +37,7 @@ struct Ch {
   float P[24]; float gT, g, pT, pan; int nfx; Fx fx[FN];
   float L[B], R[B]; int used; float idle, peak, last; int mono;
 };
-static Ch C[CN]; static int nC = 0, scopeCh = -1; static float scope[1024]; static int scopeW = 0;
+static Ch C[CN]; static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
 enum { W1, W2, U1, U2, O1, O2, MIX, DET, WID, NOI, FT, CUT, RES, ENV, DRV, A_, D_, S_, R_, LT, LR, LA, MONO, GL };
 
 struct Slot { short *d; int n, ch; float sr; };
@@ -77,23 +77,57 @@ EX int voices() { int n = evn; for (int i = 0; i < VN; i++) n += vs[i].k != 0; r
 EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < VN; k++) if (vs[k].k > SYN && vs[k].k < CLK && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
 
 // ---------- efectos ----------
-enum { REV = 1, DLY, EQ, FIL, CMP, DST, CHO };
+enum { REV = 1, DLY, EQ_VIEJO, FIL, CMP, DST, CHO, PEQ, GEQ };
 const int DL = 131072, RVN = 8192;
-EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : 0; }
+EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
 EX void setN(int c, int n) { C[c].nfx = n; }
 EX void setFx(int c, int i, int t, int on, float *m, int fresh, float a, float b, float d, float e) {
   Fx &f = C[c].fx[i]; f.on = on; f.p[0] = a; f.p[1] = b; f.p[2] = d; f.p[3] = e;
   if (fresh) { f.type = t; f.m = m; f.w = 0; f.t1 = 0; for (float &x : f.s) x = 0; for (int k = 0; k < 4; k++) f.q[k] = f.p[k]; int n = fxsize(t) / 4; for (int k = 0; k < n; k++) m[k] = 0; }
 }
-struct Bq { float b0, b1, b2, a1, a2; };
-static Bq shelf(float f, float g, int k) { // 0 graves, 1 medios, 2 agudos
-  float A = ex2(g * .0830482f), w = f * ISR, s = sn(w), c = sn(w + .25f), al = s * .5f * (k == 1 ? 1.25f : 1.4142136f), r = 2 * __builtin_sqrtf(A) * al, i; Bq q;
-  if (k == 1) { i = 1 / (1 + al / A); return {(1 + al * A) * i, -2 * c * i, (1 - al * A) * i, -2 * c * i, (1 - al / A) * i}; }
-  float z = k ? -1 : 1; i = 1 / ((A + 1) + z * (A - 1) * c + r);
-  q.b0 = A * ((A + 1) - z * (A - 1) * c + r) * i; q.b1 = z * 2 * A * ((A - 1) - z * (A + 1) * c) * i; q.b2 = A * ((A + 1) - z * (A - 1) * c - r) * i;
-  q.a1 = -z * 2 * ((A - 1) + z * (A + 1) * c) * i; q.a2 = ((A + 1) + z * (A - 1) * c - r) * i; return q;
+// Ecualizadores. Usan doble precisión para que los cortes en graves no metan ruido.
+// Memoria: 48 valores pedidos, 48 suavizados y el estado de cada filtro.
+struct Bq { double b0, b1, b2, a1, a2; };
+enum { LC48, LC12, LSH, BELL, NOTCH, HSH, HC12, HC48, BAND };
+static Bq rbj(int t, float f, float g, float q) {
+  double y = cl(f, 10, SR * .49f) * ISR * 1.5707963267948966, z = y * y; // un cuarto del ángulo, luego se duplica dos veces
+  double s = y * (1 - z / 6 * (1 - z / 20 * (1 - z / 42 * (1 - z / 72)))), c = 1 - z / 2 * (1 - z / 12 * (1 - z / 30 * (1 - z / 56 * (1 - z / 90))));
+  double s2 = 2 * s * c, c2 = 1 - 2 * s * s; s = 2 * s2 * c2; double v = 2 * s2 * s2; c = 1 - v; // v = 1 - cos, exacto en graves
+  double al = s / (2 * q), A = ex2(g * .0830482f), i, m;
+  switch (t) {
+    case LC48: case LC12: i = 1 / (1 + al); m = (2 - v) * .5 * i; return {m, -2 * m, m, -2 * c * i, (1 - al) * i};
+    case HC12: case HC48: i = 1 / (1 + al); m = v * .5 * i; return {m, 2 * m, m, -2 * c * i, (1 - al) * i};
+    case NOTCH: i = 1 / (1 + al); return {i, -2 * c * i, i, -2 * c * i, (1 - al) * i};
+    case BAND: i = 1 / (1 + al); return {al * i, 0, -al * i, -2 * c * i, (1 - al) * i};
+    case BELL: i = 1 / (1 + al / A); return {(1 + al * A) * i, -2 * c * i, (1 - al * A) * i, -2 * c * i, (1 - al / A) * i};
+  }
+  double k = t == LSH ? 1 : -1, b = 2 * __builtin_sqrt(A) * al, p = A + 1, n = A - 1; i = 1 / (p + k * n * c + b);
+  return {A * (p - k * n * c + b) * i, k * 2 * A * (n - k * p * c) * i, A * (p - k * n * c - b) * i, -k * 2 * (n + k * p * c) * i, (p + k * n * c - b) * i};
 }
-IN float run(const Bq &q, float x, float *z) { float y = q.b0 * x + z[0]; z[0] = q.b1 * x - q.a1 * y + z[1] + 1e-20f; z[1] = q.b2 * x - q.a2 * y; return y; }
+static void bq(const Bq &q, float *L, float *R, double *z) {
+  double a = z[0], b = z[1], c = z[2], d = z[3];
+  for (int i = 0; i < B; i++) { double x = L[i], y = q.b0 * x + a; a = q.b1 * x - q.a1 * y + b + 1e-30; b = q.b2 * x - q.a2 * y; L[i] = y; x = R[i]; y = q.b0 * x + c; c = q.b1 * x - q.a1 * y + d + 1e-30; d = q.b2 * x - q.a2 * y; R[i] = y; }
+  z[0] = a; z[1] = b; z[2] = c; z[3] = d;
+}
+static void peq(float *m, float *L, float *R) { // 8 bandas de [activa, tipo, log2 Hz, dB, Q]; 40 escala, 41 salida dB, 42 banda a solas
+  float *X = m, *Y = m + 48; double *z = (double *)(m + 96); static const float BW[4] = {.5098f, .6013f, .9f, 2.5629f};
+  for (int i = 0; i < 48; i++) Y[i] += (X[i] - Y[i]) * .25f;
+  int solo = (int)X[42];
+  if (solo) { float *b = Y + (solo - 1) * 5; bq(rbj(BAND, ex2(b[2]), 0, mx(.7f, b[4])), L, R, z + 32 * 4); return; }
+  for (int k = 0; k < 8; k++) {
+    float *b = Y + k * 5; double *q = z + k * 16; int t = (int)X[k * 5 + 1]; if (X[k * 5] < .5f) { for (int i = 0; i < 16; i++) q[i] = 0; continue; }
+    float f = ex2(b[2]), g = b[3] * Y[40];
+    if (t == LC48 || t == HC48) for (int j = 0; j < 4; j++) bq(rbj(t, f, 0, j == 3 ? BW[3] * b[4] * 1.4142f : BW[j]), L, R, q + j * 4);
+    else if (t < LSH || t == NOTCH || t > HSH || ab(g) > .01f) bq(rbj(t, f, g, b[4]), L, R, q); else for (int i = 0; i < 4; i++) q[i] = 0;
+  }
+  float o = db(Y[41]); for (int i = 0; i < B; i++) { L[i] *= o; R[i] *= o; }
+}
+static void geq(float *m, float *L, float *R) { // 10 ganancias en octavas; 10 salida dB
+  float *X = m, *Y = m + 48; double *z = (double *)(m + 96); float f = 31.25f;
+  for (int i = 0; i < 11; i++) Y[i] += (X[i] - Y[i]) * .25f;
+  for (int k = 0; k < 10; k++, f *= 2) if (ab(Y[k]) > .01f) bq(rbj(BELL, f, Y[k], 1.41f), L, R, z + k * 4); else for (int i = 0; i < 4; i++) z[k * 4 + i] = 0;
+  float o = db(Y[10]); for (int i = 0; i < B; i++) { L[i] *= o; R[i] *= o; }
+}
 struct Svf { float a1, a2, a3, k; };
 IN Svf svf(float f, float Q) { f = cl(f, 20, SR * .45f) * ISR * .5f; float g = sn(f) / sn(f + .25f), k = 1 / Q, a = 1 / (1 + g * (g + k)); return {a, g * a, g * g * a, k}; }
 IN float sv(const Svf &f, float x, float &i1, float &i2, int t) { float v3 = x - i2, v1 = f.a1 * i1 + f.a2 * v3, v2 = i2 + f.a2 * i1 + f.a3 * v3; i1 = 2 * v1 - i1 + 1e-20f; i2 = 2 * v2 - i2; return t == 0 ? v2 : t == 1 ? v1 * f.k : x - f.k * v1 - v2; }
@@ -136,7 +170,8 @@ static void fx(Fx &f, float *L, float *R) {
       }
       f.t1 = t;
     } break;
-    case EQ: { static const float F[3] = {180, 1000, 5000}; for (int k = 0; k < 3; k++) if (ab(p[k]) > .02f || ab(f.p[k]) > 0) { Bq q = shelf(F[k], p[k], k); for (int i = 0; i < B; i++) { L[i] = run(q, L[i], s + k * 4); R[i] = run(q, R[i], s + k * 4 + 2); } } } break;
+    case PEQ: peq(f.m, L, R); break;
+    case GEQ: geq(f.m, L, R); break;
     case FIL: { int t = (int)f.p[0]; Svf q = svf(ex2(p[1]), db(p[2])); for (int i = 0; i < B; i++) { L[i] = sv(q, L[i], s[0], s[1], t); R[i] = sv(q, R[i], s[2], s[3], t); } } break;
     case CMP: comp(L, R, s, f.m, w, -4 - 32 * p[0], 1.5f + 8 * p[0], 30, .006f, .15f, p[1]); break;
     case DST: {
@@ -247,10 +282,11 @@ EX void process(double t0) {
     c.peak = mx(c.peak, pk); c.idle = pk > 1e-5f ? 0 : c.idle + B * ISR;
     if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
   }
-  if (scopeCh >= 0 && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0; scopeW = (scopeW + B) & 1023;
+  if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
   float g0 = M.g; M.g += (M.gT - M.g) * .2f; float dg = (M.g - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) fx(M.fx[f], M.L, M.R);
   comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
-  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); oL[j] = l; oR[j] = r; }
+  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
+  scopeW = (scopeW + B) & 4095;
   M.peak = mx(M.peak, pk);
 }
