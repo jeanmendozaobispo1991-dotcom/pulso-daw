@@ -77,9 +77,10 @@ EX int voices() { int n = evn; for (int i = 0; i < VN; i++) n += vs[i].k != 0; r
 EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < VN; k++) if (vs[k].k > SYN && vs[k].k < CLK && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
 
 // ---------- efectos ----------
-enum { REV = 1, DLY, EQ_VIEJO, FIL, CMP, DST, CHO, PEQ, GEQ };
+enum { REV = 1, DLY, EQ_VIEJO, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE };
+const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 0;
 const int DL = 131072, RVN = 8192;
-EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
+EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
 EX void setN(int c, int n) { C[c].nfx = n; }
 EX void setFx(int c, int i, int t, int on, float *m, int fresh, float a, float b, float d, float e) {
   Fx &f = C[c].fx[i]; f.on = on; f.p[0] = a; f.p[1] = b; f.p[2] = d; f.p[3] = e;
@@ -122,6 +123,68 @@ static void peq(float *m, float *L, float *R) { // 8 bandas de [activa, tipo, lo
   }
   float o = db(Y[41]); for (int i = 0; i < B; i++) { L[i] *= o; R[i] *= o; }
 }
+// ---------- voz afinada ----------
+// Detecta el tono (YIN) y rearma la voz con granos de dos periodos (PSOLA): cambia la nota sin cambiar el timbre.
+// Pedido X: 0 fuerza, 1 tiempo, 2 mezcla, 3 notas permitidas, 4 semitonos, 5 timbre, 6 nota fija, 7-12 dos armonías [grados, nivel, paneo], 13 ruido, 14 eses
+struct Tn { double w, am, os[3]; int cnt, vo, run; float per, m, note, cor, mix, lp, lvl, fl, gg, hold, h1, h2, eh, ef, dg, y; };
+static int okn(int n, int mask) { return mask >> (((n % 12) + 12) % 12) & 1; }
+static float near(float m, int mask) { int c = (int)__builtin_floorf(m + .5f); for (int d = 0; d < 7; d++) { int a = c + d, b = c - d; bool x = okn(a, mask), y = okn(b, mask); if (x && y) return ab(a - m) <= ab(b - m) ? a : b; if (x) return a; if (y) return b; } return c; }
+static float deg(float n, int d, int mask) { int c = (int)n, s = d > 0 ? 1 : -1; for (int k = 0; k != d;) { c += s; if (okn(c, mask)) k += s; } return c; }
+static void detect(Tn &t, const float *dec, const float *X) {
+  static float a[1200], d[420]; const float R2 = SR * .5f; const int W = R2 * .028f, mxl = R2 / 70, mnl = R2 / 950, n = W + mxl + 2; u32 e = (u32)(t.w * .5);
+  float en = 0; for (int i = 0; i < n; i++) { a[i] = dec[(e - n + i) & 4095]; en += a[i] * a[i]; }
+  int best = 0; float ap = 1;
+  if (en / n > 1e-7f) {
+    float cum = 0; d[0] = 1;
+    for (int k = 1; k <= mxl; k++) { float q = 0; const float *b = a + k; for (int i = 0; i < W; i++) { float x = a[i] - b[i]; q += x * x; } cum += q; d[k] = q * k / (cum + 1e-12f); }
+    for (int k = mnl; k < mxl; k++) if (d[k] < .14f) { while (k + 1 < mxl && d[k + 1] < d[k]) k++; best = k; break; }
+    if (!best) { float lo = .3f; for (int k = mnl; k < mxl; k++) if (d[k] < lo) { lo = d[k]; best = k; } }
+    if (best) ap = d[best];
+  }
+  if (!best || best <= mnl) { if (t.vo > 0) t.vo--; return; } (void)ap;
+  float p0 = d[best - 1], p1 = d[best], p2 = d[best + 1], q = p0 - 2 * p1 + p2, lag = (best + (q > 1e-9f ? cl(.5f * (p0 - p2) / q, -.5f, .5f) : 0)) * 2;
+  bool nu = !t.vo; t.vo = 3; t.per = lag; float m = 69 + 12 * lg2(SR / lag / 440); int mask = (int)X[3];
+  float n1 = near(m, mask); if (nu || ab(m - t.note) > ab(m - n1) + .3f || !okn((int)t.note, mask)) t.note = n1;
+  t.m = m; float c = t.note - m; if (nu) t.cor = X[1] < .02f ? c : 0; t.cor += (c - t.cor) * (X[1] < .001f ? 1 : 1 - ex(-256 * ISR / X[1]));
+}
+IN float rd(const float *b, double p) { double f = __builtin_floor(p); int i = (int)(long long)f; float k = p - f; return b[i & (TI - 1)] * (1 - k) + b[(i + 1) & (TI - 1)] * k; }
+static void tune(float *mm, float *L, float *R) {
+  const float *X = mm; Tn &t = *(Tn *)(mm + 96); float *in = mm + TX, *ol = in + TI, *or_ = ol + TI, *dec = or_ + TI; const int D = (int)(SR * .0295f);
+  if (!t.run) { t.run = 1; t.w = TI; t.gg = t.dg = 1; t.fl = .004f; t.mix = X[2]; t.per = SR * .005f; for (double &o : t.os) o = t.w; }
+  double w0 = t.w; float ka = 1 - ex(-ISR / .004f), kl = 1 - ex(-2 * PI * 5200 * ISR), kr = ex2(3 * ISR), k6 = 1 - ex(-ISR / .006f), kc = 1 - ex(-ISR / .1f), ko = 1 - ex(-ISR / .003f);
+  for (int i = 0; i < B; i++) {
+    float x = (L[i] + R[i]) * .5f + 1e-20f; t.lvl += (x * x - t.lvl) * ka;
+    if (X[13] > .5f) { // el piso de ruido se aprende solo en los silencios
+      float v = __builtin_sqrtf(t.lvl); if (v > 3e-5f) { if (v < t.fl) t.fl += (v - t.fl) * .0006f; else if (!t.vo) t.fl = mn(t.fl * kr, .012f); } t.fl = mx(t.fl, 2e-4f);
+      if (v > mx(t.fl * (t.vo ? 1.6f : 3.2f), .0012f)) t.hold = .12f; else t.hold -= ISR; float g = t.hold > 0 ? 1 : .03f; t.gg += (g - t.gg) * (g > t.gg ? ko : kc); x *= t.gg;
+    }
+    if (X[14] > .5f) { t.h1 += (x - t.h1) * kl; t.h2 += (t.h1 - t.h2) * kl; float h = x - t.h2; t.eh += (h * h - t.eh) * k6; t.ef += (x * x - t.ef) * k6; float q = t.eh / (t.ef + 1e-9f), g = q > .45f && t.eh > 1e-6f ? mx(.3f, 1 - (q - .45f) * 1.6f) : 1; t.dg += (g - t.dg) * k6; x = t.h2 + h * t.dg; }
+    u32 q = (u32)w0 + i; in[q & (TI - 1)] = x; t.lp += (x - t.lp) * .55f; if (q & 1) dec[(q >> 1) & 4095] = t.lp;
+  }
+  t.w += B; t.cnt += B; if (t.cnt >= 256) { t.cnt = 0; detect(t, dec, X); }
+  bool vo = t.vo > 0; float fm = vo ? X[5] : 1, P = vo ? t.per : SR * .005f, lead = t.m + X[4] + X[0] * t.cor; if (X[6] > 0) lead = X[6];
+  for (int k = 0; k < 3; k++) {
+    float lv = k ? X[7 + (k - 1) * 3 + 1] : 1, pn = k ? X[7 + (k - 1) * 3 + 2] : 0;
+    if (k && (!vo || lv <= 0)) { t.os[k] = t.os[0]; continue; }
+    float om = lead; if (k) om += deg(t.note, (int)X[7 + (k - 1) * 3], (int)X[3]) - t.note;
+    float T = vo ? cl(SR / (440 * ex2((om - 69) / 12)), P * .3f, P * 3) : P, H = P / fm, gn = mn(T / H, 1.25f) * lv, gl = gn * mn(1, 1 - pn), gr = gn * mn(1, 1 + pn); if (t.os[k] < w0) t.os[k] = w0;
+    while (t.os[k] - H < w0 + B) {
+      double o = t.os[k], ta = o - D, c = ta;
+      if (vo) { // busca el pulso de la voz más parecido al anterior, para que los granos encajen
+        int n = (int)__builtin_floor((ta - t.am) / P + .5); if (n > 6 || n < -6) t.am = ta; else if (n) {
+          double q = t.am + n * (double)P; int S = mx(2, P * .12f), h = P * .5f, bo = 0; float bs = -1e9f; for (int z = -S; z <= S; z++) { float s = 0, e = 1e-9f; int a0 = (int)(long long)t.am, b0 = (int)(long long)(q + z); for (int j = -h; j < h; j += 3) { float y = in[(b0 + j) & (TI - 1)]; s += in[(a0 + j) & (TI - 1)] * y; e += y * y; } s = s > 0 ? s * s / e : -1; if (s > bs) { bs = s; bo = z; } } t.am = q + bo; }
+        c = t.am;
+      } else t.am = ta;
+      long long a = (long long)__builtin_ceil(o - H), b = (long long)__builtin_floor(o + H);
+      for (long long j = a; j <= b; j++) { float d = j - o, v = rd(in, c + d * fm) * (.5f + .5f * sn(d / H * .5f + .25f)); int q = (int)(j & (TI - 1)); ol[q] += v * gl; or_[q] += v * gr; }
+      t.os[k] += T;
+    }
+  }
+  for (int i = 0; i < B; i++) { int q = ((u32)w0 + i) & (TI - 1); t.mix += (X[2] - t.mix) * .002f; float dr = in[(q - D) & (TI - 1)] * (1 - t.mix); L[i] = dr + ol[q] * t.mix; R[i] = dr + or_[q] * t.mix; ol[q] = or_[q] = 0; }
+  if (vis) { tIn = vo ? t.m : 0; tOut = vo ? lead : 0; }
+}
+EX float tunIn() { return tIn; }
+EX float tunOut() { return tOut; }
 static void geq(float *m, float *L, float *R) { // 10 ganancias en octavas; 10 salida dB
   float *X = m, *Y = m + 48; double *z = (double *)(m + 96); float f = 31.25f;
   for (int i = 0; i < 11; i++) Y[i] += (X[i] - Y[i]) * .25f;
@@ -171,6 +234,7 @@ static void fx(Fx &f, float *L, float *R) {
       f.t1 = t;
     } break;
     case PEQ: peq(f.m, L, R); break;
+    case TUNE: tune(f.m, L, R); break;
     case GEQ: geq(f.m, L, R); break;
     case FIL: { int t = (int)f.p[0]; Svf q = svf(ex2(p[1]), db(p[2])); for (int i = 0; i < B; i++) { L[i] = sv(q, L[i], s[0], s[1], t); R[i] = sv(q, R[i], s[2], s[3], t); } } break;
     case CMP: comp(L, R, s, f.m, w, -4 - 32 * p[0], 1.5f + 8 * p[0], 30, .006f, .15f, p[1]); break;
@@ -193,7 +257,7 @@ static void fx(Fx &f, float *L, float *R) {
 // ---------- voces ----------
 static V *take() { V *b = vs; float bs = 1e30f; for (V &v : vs) { if (!v.k) return &v; float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } return b; }
 static void start(const Ev &e) {
-  if (e.k == 9) { for (V &v : vs) if (v.k == CLP && v.t < e.t) { v.bye = 1; v.tv = .012f; } return; }
+  if (e.k == 9) { for (V &v : vs) if (v.k == CLP && v.t < e.t - .05) { v.bye = 1; v.tv = .012f; } return; }
   if (e.fl == 1 || e.fl == 2) for (V &v : vs) if (v.k == SMP && v.hat) { v.bye = 1; v.tv = .008f; }
   V &v = *take(); Ch *c = &C[e.ch]; for (u32 i = 0; i < sizeof(V) / 4; i++) ((int *)&v)[i] = 0;
   v.k = e.k; v.ch = e.ch; v.id = e.id; v.t = e.t < now0 ? now0 : e.t; v.n = e.n; v.v = e.v; v.kg = 1; v.age = ++ages; v.sl = e.sl; v.tr = e.d < 0 ? 1e18 : v.t + e.d;
@@ -273,7 +337,7 @@ EX void process(double t0) {
   }
   for (int i = 0; i < nC; i++) {
     Ch &c = C[i]; if (!c.used) { c.g = c.gT; c.pan = c.pT; continue; }
-    for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) fx(c.fx[f], c.L, c.R);
+    vis = i == scopeCh; if (vis) tIn = tOut = 0; for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) fx(c.fx[f], c.L, c.R);
     float g0 = c.g, p0 = c.pan; c.g += (c.gT - c.g) * .2f; c.pan += (c.pT - c.pan) * .2f; if (ab(c.g) < 1e-6f) c.g = 0; float dg = (c.g - g0) / B, x = c.pan <= 0 ? c.pan + 1 : c.pan, a = sn(x * .25f + .25f), b = sn(x * .25f), pk = 0; (void)p0;
     for (int j = 0; j < B; j++) {
       float g = g0 + dg * j, l = c.L[j], r = c.R[j], y, z; if (c.pan <= 0) { y = l + r * a; z = r * b; } else { y = l * a; z = r + l * b; }
