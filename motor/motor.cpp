@@ -29,6 +29,7 @@ IN float th(float x) { x = cl(x, -3, 3); float q = x * x; return x * (27 + q) / 
 
 static float sinT[TN + 1], wt[3][MIP][TN + 1];           // 0 sierra, 1 cuadrada, 2 triángulo
 IN float sn(float t) { t -= __builtin_floorf(t); float p = t * TN; int i = (int)p; return sinT[i] + (sinT[i + 1] - sinT[i]) * (p - i); }
+static float os[4][16];
 static u32 rs = 22222;
 IN float rnd() { rs = rs * 1664525u + 1013904223u; return (int)rs * 4.6566e-10f; }
 
@@ -36,7 +37,7 @@ struct Fx { int type, on; float p[4], q[4]; float *m; u32 w; float s[16]; float 
 struct Ch {
   float P[24], Q[72]; float gT, g, pT, pan, gaT, ga; int nfx; Fx fx[FN];
   float L[B], R[B]; int used; float idle, peak, last; int mono;
-  double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; // último disparo, para el ducking
+  double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; int scn; float sc[16]; // último disparo, para el ducking
 };
 static Ch C[CN]; static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
 enum { W1, W2, U1, U2, O1, O2, MIX, DET, WID, NOI, FT, CUT, RES, ENV, DRV, A_, D_, S_, R_, LT, LR, LA, MONO, GL };
@@ -64,6 +65,9 @@ EX void init(float sr) {
     for (int i = 0; i < TN; i++) { float x = sinT[h * i & (TN - 1)]; wt[0][m][i] += a * x; wt[1][m][i] += q * x; wt[2][m][i] += t * x; }
   }
   for (int w = 0; w < 3; w++) for (int m = 0; m < MIP; m++) wt[w][m][TN] = wt[w][m][0];
+  // filtro para trabajar a 4 veces la frecuencia: sinc con ventana de Blackman, cada fase suma 1
+  for (int j = 0; j < 49; j++) { float t = (j - 24) / 4.f, x = j == 24 ? 1 : sn((j - 24) / 8.f) / (PI * t), y = (j + .5f) / 49; os[j & 3][j >> 2] = x * (.42f - .5f * sn(y + .25f) + .08f * sn(2 * y + .25f)); }
+  for (int p = 0; p < 4; p++) { float a = 0; for (float v : os[p]) a += v; for (float &v : os[p]) v /= a; }
   for (int i = 0; i < CN; i++) { C[i].idle = 99; C[i].last = -1; C[i].trg = C[i].trg0 = -1e9; C[i].ga = C[i].gaT = 1; }
   C[MASTER].gT = C[MASTER].g = 1;
 }
@@ -100,17 +104,17 @@ EX float *chp(int c) { return C[c].P; }
 EX float *chq(int c) { return C[c].Q; }
 EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if (snap) { C[c].g = g; C[c].pan = p; } if (c < MASTER && c >= nC) nC = c + 1; }
 EX void chreset(int c) { for (int i = 0; i < VN; i++) if (vs[i].k && vs[i].ch == c) vs[i].k = 0; for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
-EX void setScope(int c) { scopeCh = c; }
+static int visFx = -1; EX void setScope(int c, int f) { scopeCh = c; visFx = f; }
 EX float *scopeP() { return scope; }
 EX float peak(int c) { float p = C[c].peak; C[c].peak = 0; return p; }
 EX int voices() { int n = evn; for (int i = 0; i < VN; i++) n += vs[i].k != 0; return n; }
 EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < VN; k++) if ((vs[k].k == SMP || vs[k].k == CLP || vs[k].k == PNO) && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
 
 // ---------- efectos ----------
-enum { REV = 1, DLY, EQ_VIEJO, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK };
+enum { REV = 1, DLY, EQ_VIEJO, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP };
 const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 0;
-const int DL = 131072, RVN = 8192;
-EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK ? 96 * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
+const int DL = 131072, RVN = 8192, LZ = 1024, LW = 64;
+EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK ? 96 * 4 : t == LIM || t == CPX ? (96 + LZ + 16) * 4 : t == OTT ? (96 + 96) * 4 : t == CLIP ? (96 + 192) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
 EX void setN(int c, int n) { C[c].nfx = n; }
 // cambia un efecto de lugar con todo su estado, para no cortar colas ni ecos
 EX void fxmove(int c, int i, int j) {
@@ -241,6 +245,37 @@ static void comp(float *L, float *R, float *s, float *m, u32 &w, float thr, floa
     s[0] += (g - s[0]) * (g < s[0] ? ka : kr); float k = db(s[0]) * mk; m[w & 511] = L[i]; m[512 + (w & 511)] = R[i]; u32 q = (w - la) & 511; L[i] = m[q] * k; R[i] = m[512 + q] * k; w++;
   }
 }
+// ---------- dinámica ----------
+const float OTT_L = 10, OTT_M = 10, OTT_H = 11; // ganancia que devuelve cada banda del multibanda
+// historial para la pantalla: entrada, salida y ganancia cada 4 bloques; y nivel y ganancia por banda
+static float hs[32 * 3], bd[6], hI = 0, hO = 0, hG = 1; static int hW = 0, hC = 0;
+EX float *histP() { return hs; } EX int histW() { return hW; } EX float *bandP() { return bd; }
+static void hist(float in, float out, float g) { hI = mx(hI, in); hO = mx(hO, out); hG = mn(hG, g); if (++hC < 4) return; float *h = hs + (hW & 31) * 3; h[0] = hI; h[1] = hO; h[2] = hG; hW++; hC = 0; hI = hO = 0; hG = 1; }
+IN float peak2(const float *L, const float *R, int n) { float p = 0; for (int i = 0; i < n; i++) p = mx(p, mx(ab(L[i]), ab(R[i]))); return p; }
+// Limitador con anticipación de 64 muestras. Mira también los picos entre muestras. Atraso total: 69 muestras.
+// Z: 0 audio izq, 256 der, 512 cola de mínimos (valor), 640 (posición), 768 promedio, 840 últimas 12 muestras, 870 estados
+static float limit(float *L, float *R, float *Z, u32 w, float g0, float g1, float ce, float rel, int st) {
+  float *a = Z, *b = Z + 256, *dv = Z + 512, *av = Z + 768, *s = Z + 870; int *di = (int *)(Z + 640), *q = (int *)(Z + 880); double &sum = *(double *)(Z + 884);
+  if (q[2] != 1) { q[0] = q[1] = 0; q[2] = 1; for (int i = 0; i < LW; i++) av[i] = 1; sum = LW; s[0] = s[1] = 1; }
+  static float xl[B + 12], xr[B + 12]; for (int i = 0; i < 12; i++) { xl[i] = Z[840 + i]; xr[i] = Z[852 + i]; }
+  float dg = (g1 - g0) / B; for (int i = 0; i < B; i++) { float g = g0 + dg * i; xl[12 + i] = L[i] * g; xr[12 + i] = R[i] * g; }
+  bool hot = peak2(xl, xr, B + 12) > ce * .5f; static float pk[B]; for (int i = 0; i < B; i++) pk[i] = mx(ab(xl[i + 6]), ab(xr[i + 6]));
+  if (hot) for (int p = 1; p < 4; p++) for (int i = 0; i < B; i++) { float u = 0, v = 0; for (int k = 0; k < 12; k++) { u += os[p][k] * xl[12 + i - k]; v += os[p][k] * xr[12 + i - k]; } pk[i] = mx(pk[i], mx(ab(u), ab(v))); }
+  float kr = 1 - ex(-ISR / (rel * (st == 2 ? .25f : 1))), k2 = 1 - ex(-ISR / .03f), k3 = 1 - ex(-ISR / (rel * 5)), lo = 1, inv = 1.f / LW;
+  for (int i = 0; i < B; i++, w++) {
+    float x = pk[i] > ce ? ce / pk[i] : 1; int now = (int)w;
+    while (q[1] > q[0] && dv[(q[1] - 1) & 127] >= x) q[1]--; dv[q[1] & 127] = x; di[q[1] & 127] = now; q[1]++; if (now - di[q[0] & 127] > LW) q[0]++;
+    float t = dv[q[0] & 127]; if (t < s[0]) s[0] = t; else s[0] += (t - s[0]) * kr;
+    float o = s[0]; if (!st) { s[1] += (o - s[1]) * (o < s[1] ? k2 : k3); o = mn(o, s[1]); }
+    float &old = av[w & (LW - 1)]; sum += (double)o - old; old = o; float g = (float)sum * inv; lo = mn(lo, g);
+    a[w & 255] = xl[12 + i]; b[w & 255] = xr[12 + i]; u32 d = (w - 69) & 255; L[i] = a[d] * g; R[i] = b[d] * g;
+  }
+  if (q[0] > 1 << 20) { q[0] -= 1 << 20; q[1] -= 1 << 20; }
+  for (int i = 0; i < 12; i++) { Z[840 + i] = xl[B + i]; Z[852 + i] = xr[B + i]; }
+  return lo;
+}
+// recorte: recto hasta 1-k, luego una curva hasta el tope
+IN float clipf(float x, float a, float q) { float v = ab(x), d = mx(v - a, 0), y = v >= 2 - a ? 1 : v - d * d * q; return x < 0 ? -y : y; }
 static const int RL[8] = {1187, 1423, 1601, 1867, 2053, 2251, 2399, 2617}, RA[4] = {142, 379, 107, 277};
 static void fx(Fx &f, float *L, float *R) {
   for (int k = 0; k < 4; k++) f.q[k] += (f.p[k] - f.q[k]) * .16f;
@@ -279,6 +314,50 @@ static void fx(Fx &f, float *L, float *R) {
         }
       }
       s[0] = g; if (vis) { dkPh = ph; dkG = g; } break;
+    }
+    case LIM: { // ganancia dB, techo dB, soltar, estilo
+      float *P = f.m, *Z = P + 96, g1 = db(P[0]), g0 = s[7] ? s[0] : g1, ce = db(P[1]); s[7] = 1; s[0] = g1; float in = vis ? peak2(L, R, B) * g1 : 0;
+      float g = limit(L, R, Z, w, g0, g1, ce, mx(P[2], .003f), (int)P[3]); w += B; if (vis) hist(in, peak2(L, R, B), g); break;
+    }
+    case CPX: { // umbral, ratio, rodilla, ataque, soltar, ganancia, techo, mezcla, canal que dispara (-1 él mismo, -2 nadie)
+      float *P = f.m, *Z = P + 96, sl = 1 / mx(P[1], 1) - 1, kn = mx(P[2], .01f), ka = 1 - ex(-8 * ISR / mx(P[3], .0001f)), kr = 1 - ex(-8 * ISR / mx(P[4], .001f)), mk = db(P[5]), x = P[7], g = s[1], lo = 1; int src = (int)P[8]; if (!s[7]) { s[7] = 1; g = mk; }
+      if (src >= 0) C[src].scn = 1; float in = vis ? peak2(L, R, B) : 0;
+      for (int o = 0; o < B; o += 8) {
+        float v = src == -1 ? peak2(L + o, R + o, 8) : src >= 0 ? C[src].sc[o >> 3] : 0, t = 0; if (v > 1e-5f) { float d = lg2(v) * 6.0206f - P[0]; t = d <= -kn * .5f ? 0 : d >= kn * .5f ? sl * d : sl * (d + kn * .5f) * (d + kn * .5f) / (2 * kn); }
+        s[0] += (t - s[0]) * (t < s[0] ? ka : kr); float r = db(s[0]), n = r * mk, h = (n - g) / 8; lo = mn(lo, r); for (int j = o; j < o + 8; j++) { g += h; float y = 1 - x + x * g; L[j] *= y; R[j] *= y; } g = n;
+      }
+      s[1] = g; if (ab(s[0]) < 1e-6f) s[0] = 0; float q = limit(L, R, Z, w, 1, 1, P[6] >= 5.99f ? 1e6f : db(P[6]), .08f, 1); w += B; if (vis) hist(in, peak2(L, R, B), lo * q); break;
+    }
+    case OTT: { // fuerza, tiempo, entrada, salida, subir, bajar, graves, medios, agudos
+      float *P = f.m, *Z = P + 96, *E = Z + 40, *G = Z + 44; static const float TH[3] = {-34, -31, -36}, TL[3] = {-41, -42, -41}, AT[3] = {.048f, .022f, .0135f}, RE[3] = {.28f, .28f, .13f}, BG[3] = {OTT_L, OTT_M, OTT_H}, RD[3] = {.985f, .985f, 1};
+      if (!s[7]) { s[7] = 1; for (int b = 0; b < 3; b++) { E[b] = -90; G[b] = 1; } s[0] = 1; s[1] = 1; }
+      float c1[3], c2[3]; const float kq = 1.41421356f; auto co = [&](float hz, float *c) { float w0 = hz * ISR * .5f, t = sn(w0) / sn(w0 + .25f); c[0] = 1 / (1 + t * (t + kq)); c[1] = t * c[0]; c[2] = t * c[1]; }; co(90, c1); co(2500, c2);
+      auto sv = [&](float in, float *q, const float *c, float *x) { float w = in - q[1], u = c[0] * q[0] + c[1] * w, lo = q[1] + c[1] * q[0] + c[2] * w; q[0] = 2 * u - q[0] + 1e-20f; q[1] = 2 * lo - q[1]; x[0] = lo; x[1] = in - kq * u - lo; };
+      float D = P[0], gi = db(P[2]), go = db(P[3]), tm = mx(P[1], .05f), in = vis ? peak2(L, R, B) : 0;
+      for (int o = 0; o < B; o += 16) {
+        float y[3][2][16];
+        for (int c = 0; c < 2; c++) { float *v = c ? R : L, *z = Z + c * 20; for (int j = 0; j < 16; j++) {
+          float x[2], h; s[c] += (gi - s[c]) * .002f; sv(v[o + j] * s[c], z, c1, x); h = x[1]; sv(x[0], z + 2, c1, x); float l = x[0]; sv(h, z + 4, c1, x); h = x[1];
+          sv(l, z + 6, c2, x); l = 2 * (x[0] + x[1]) - l; /* paso todo: iguala la fase con las otras dos bandas */ y[0][c][j] = l; sv(h, z + 8, c2, x); h = x[1]; sv(x[0], z + 10, c2, x); y[1][c][j] = x[0]; sv(h, z + 12, c2, x); y[2][c][j] = x[1]; } }
+        for (int j = 0; j < 16; j++) L[o + j] = R[o + j] = 0;
+        for (int b = 0; b < 3; b++) {
+          float v = peak2(y[b][0], y[b][1], 16), d = v > 1e-5f ? lg2(v) * 6.0206f : -100, k = 1 - ex(-16 * ISR / ((d > E[b] ? AT[b] : RE[b]) * tm)); E[b] += (d - E[b]) * k;
+          float e = E[b], q = 0; if (e > TH[b]) q -= (e - TH[b]) * RD[b] * P[5]; if (e < TL[b]) q += mn((TL[b] - e) * .76f, 30) * P[4] * cl((e + 84) * .06f, 0, 1);
+          float g1 = db(D * (q + BG[b]) + P[6 + b]) * go, h = (g1 - G[b]) / 16, g = G[b]; for (int j = 0; j < 16; j++) { g += h; L[o + j] += y[b][0][j] * g; R[o + j] += y[b][1][j] * g; } G[b] = g1;
+          if (vis) { bd[b] = e; bd[3 + b] = D * q; }
+        }
+      }
+      if (vis) hist(in, peak2(L, R, B), 1); break;
+    }
+    case CLIP: { // umbral dB, entrada dB, suavidad, salida dB, mezcla. Trabaja a 4 veces la frecuencia. Atraso: 12 muestras
+      float *P = f.m, *Z = P + 96, T = db(P[0]), g1 = db(P[1]) / T, g0 = s[7] ? s[0] : g1, a = 1 - cl(P[2], 0, 1) * .98f, q = 1 / (4 * mx(1 - a, 1e-4f)), o1 = T * db(P[3]), x1 = P[4], o0 = s[7] ? s[1] : o1, x0 = s[7] ? s[2] : x1; s[7] = 1; s[0] = g1; s[1] = o1; s[2] = x1; float in = vis ? peak2(L, R, B) * g1 : 0, ou = 0;
+      static float u[B + 12], y[4 * B + 48];
+      for (int c = 0; c < 2; c++) { float *v = c ? R : L, *z = Z + c * 80; for (int i = 0; i < 12; i++) u[i] = z[i]; for (int i = 0; i < 48; i++) y[i] = z[12 + i];
+        for (int i = 0; i < B; i++) u[12 + i] = v[i]; for (int i = 0; i < B; i++) { float g = (g0 + (g1 - g0) * i / B); float *h = y + 48 + i * 4; h[0] = clipf(u[6 + i] * g, a, q); for (int p = 1; p < 4; p++) { float t = 0; for (int k = 0; k < 12; k++) t += os[p][k] * u[12 + i - k]; h[p] = clipf(t * g, a, q); } }
+        for (int i = 0; i < B; i++) { float t = y[48 + i * 4 - 24] * os[0][6]; for (int p = 1; p < 4; p++) { float k_ = 0; const float *h = y + 48 + i * 4 - p; for (int k = 0; k < 12; k++) k_ += os[p][k] * h[-4 * k]; t += k_; } t = cl(t * .25f, -1, 1); ou = mx(ou, ab(t)); float e = i / (float)B, x = x0 + (x1 - x0) * e; v[i] = u[i] * (1 - x) + t * x * (o0 + (o1 - o0) * e); }
+        for (int i = 0; i < 12; i++) z[i] = u[B + i]; for (int i = 0; i < 48; i++) z[12 + i] = y[4 * B + i];
+      }
+      if (vis) hist(in * T, ou * T, in > 1 ? 1 / in : 1); break;
     }
     case REV: {
       float g[8], K = SR / 44100, T = .4f + p[1] * 2.6f, wet = p[0] * .46f; int l[8], a[4];
@@ -543,8 +622,8 @@ EX void process(double t0) {
     C[v.ch].used = us;
   }
   for (int q = 0; q < nO; q++) {
-    int i = ord_[q]; Ch &c = C[i]; if (!c.used) { c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; continue; }
-    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) fx(c.fx[f], c.L, c.R); smooth(c);
+    int i = ord_[q]; Ch &c = C[i]; if (!c.used) { if (c.scn) for (float &x : c.sc) x = 0; c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; continue; }
+    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) { vis = i == scopeCh && (visFx < 0 || visFx == f); fx(c.fx[f], c.L, c.R); } smooth(c); if (c.scn) { c.scn = 0; for (int j = 0; j < 16; j++) c.sc[j] = peak2(c.L + j * 8, c.R + j * 8, 8); }
     if (c.det) { // golpes dentro de un audio, sobre todo en graves
       c.det = 0; float k = 1 - ex(-ISR * 6.2831853f * 160), r1 = ex(-ISR / .03f), up = 1 - ex(-ISR / .03f), dn = 1 - ex(-ISR / .12f); for (int j = 0; j < B; j++) {
         float x = (c.L[j] + c.R[j]) * .5f; c.dl1 += (x - c.dl1) * k; c.dl2 += (c.dl1 - c.dl2) * k; float v = ab(c.dl2) + ab(x) * .12f; c.de1 = mx(v, c.de1 * r1); double T = t0 + j * (double)ISR;
@@ -565,11 +644,12 @@ EX void process(double t0) {
     if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
   }
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
-  float g0 = M.g * M.ga; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; float dg = (M.g * M.ga - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
+  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && !M.fx[lf].on) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
+  float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   vis = scopeCh == MASTER; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; }
-  for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) fx(M.fx[f], M.L, M.R); smooth(M);
-  comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
-  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
+  for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);
+  if (!cap) comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
+  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
   scopeW = (scopeW + B) & 4095;
   M.peak = mx(M.peak, pk);
 }
