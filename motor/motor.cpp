@@ -36,7 +36,7 @@ struct Fx { int type, on; float p[4], q[4]; float *m; u32 w; float s[16]; float 
 struct Ch {
   float P[24], Q[72]; float gT, g, pT, pan, gaT, ga; int nfx; Fx fx[FN];
   float L[B], R[B]; int used; float idle, peak, last; int mono;
-  double trg, trg0; int det; float dl1, dl2, de1, de2; // último disparo, para el ducking
+  double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; // último disparo, para el ducking
 };
 static Ch C[CN]; static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
 enum { W1, W2, U1, U2, O1, O2, MIX, DET, WID, NOI, FT, CUT, RES, ENV, DRV, A_, D_, S_, R_, LT, LR, LA, MONO, GL };
@@ -112,6 +112,12 @@ const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 
 const int DL = 131072, RVN = 8192;
 EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK ? 96 * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
 EX void setN(int c, int n) { C[c].nfx = n; }
+// cambia un efecto de lugar con todo su estado, para no cortar colas ni ecos
+EX void fxmove(int c, int i, int j) {
+  Fx *f = C[c].fx, t = f[i]; int d = i < j ? 1 : -1; for (int k = i; k != j; k += d) f[k] = f[k + d]; f[j] = t;
+  C[c].mvd = 1;
+  for (int k = 0; k < rn; k++) if (rp[k].c == c && rp[k].k == 3) { int &a = rp[k].a; if (a == i) a = j; else if (d > 0 && a > i && a <= j) a--; else if (d < 0 && a >= j && a < i) a++; }
+}
 EX void setFx(int c, int i, int t, int on, float *m, int fresh, float a, float b, float d, float e) {
   Fx &f = C[c].fx[i]; f.on = on; f.p[0] = a; f.p[1] = b; f.p[2] = d; f.p[3] = e;
   if (fresh) { f.type = t; f.m = m; f.w = 0; f.t1 = 0; for (float &x : f.s) x = 0; for (int k = 0; k < 4; k++) f.q[k] = f.p[k]; int n = fxsize(t) / 4; for (int k = 0; k < n; k++) m[k] = 0; }
@@ -489,6 +495,11 @@ EX int golpe(int kind, int seed) { // 0 kick, 1 snare, 2 clap, 3 hat
   float m = 1e-9f; for (int c = 0; c <= st; c++) { float *o = c ? gB : gA; for (int i = 0; i < n; i++) { if (n - i < 900) o[i] *= (n - i) / 900.f; m = mx(m, ab(o[i])); } } m = .95f / m; for (int i = 0; i < n; i++) gA[i] *= m; if (st) for (int i = 0; i < n; i++) gB[i] *= m;
   rs = old; return st ? -n : n;
 }
+// al cambiar el orden de los efectos la onda salta: la diferencia se apaga en unos 6 ms
+static void smooth(Ch &c) {
+  if (c.mvd) { c.jL = c.oL - c.L[0]; c.jR = c.oR - c.R[0]; c.mvd = 0; } c.oL = c.L[B - 1]; c.oR = c.R[B - 1];
+  if (c.jL == 0 && c.jR == 0) return; float k = ex(-ISR / .002f); for (int j = 0; j < B; j++) { c.L[j] += c.jL; c.R[j] += c.jR; c.jL *= k; c.jR *= k; } if (ab(c.jL) + ab(c.jR) < 1e-5f) c.jL = c.jR = 0;
+}
 static float oL[B], oR[B], kl[B], cs[16], cm[1024]; static u32 cw = 0;
 EX float *outL() { return oL; }
 EX float *outR() { return oR; }
@@ -518,7 +529,7 @@ EX void process(double t0) {
   }
   for (int q = 0; q < nO; q++) {
     int i = ord_[q]; Ch &c = C[i]; if (!c.used) { c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; continue; }
-    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) fx(c.fx[f], c.L, c.R);
+    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) fx(c.fx[f], c.L, c.R); smooth(c);
     if (c.det) { // golpes dentro de un audio, sobre todo en graves
       c.det = 0; float k = 1 - ex(-ISR * 6.2831853f * 160), r1 = ex(-ISR / .03f), up = 1 - ex(-ISR / .03f), dn = 1 - ex(-ISR / .12f); for (int j = 0; j < B; j++) {
         float x = (c.L[j] + c.R[j]) * .5f; c.dl1 += (x - c.dl1) * k; c.dl2 += (c.dl1 - c.dl2) * k; float v = ab(c.dl2) + ab(x) * .12f; c.de1 = mx(v, c.de1 * r1); double T = t0 + j * (double)ISR;
@@ -541,7 +552,7 @@ EX void process(double t0) {
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
   float g0 = M.g * M.ga; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; float dg = (M.g * M.ga - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   vis = scopeCh == MASTER; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; }
-  for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) fx(M.fx[f], M.L, M.R);
+  for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) fx(M.fx[f], M.L, M.R); smooth(M);
   comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
   for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
   scopeW = (scopeW + B) & 4095;
