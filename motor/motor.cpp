@@ -14,7 +14,7 @@ IN float mx(float a, float b) { return a > b ? a : b; }
 IN float cl(float x, float a, float b) { return mn(b, mx(a, x)); }
 IN float ex2(float x) {
   if (x < -120) return 0;
-  float f = __builtin_floorf(x), r = x - f;
+  float f = __builtin_floorf(x + .5f), r = x - f; // cerca de cero debe ser exacto: de aquí salen los apagados largos
   union { int i; float f; } u; u.i = ((int)f + 127) << 23;
   return u.f * (1 + r * (.6931472f + r * (.2402265f + r * (.0555041f + r * (.0096181f + r * .0013334f)))));
 }
@@ -419,6 +419,44 @@ static void pno(V &v, int o) {
     v.e = mn(1, v.e + fi); if (T >= v.tr) v.kg *= kr; v.kg *= kb; float g = a * v.e * v.kg * mn(1, (N - 3 - (float)v.pos) * fo); c.L[o] += (mi + sd) * g; c.R[o] += (mi - sd) * g; v.pos += v.inc;
   }
   if (v.kg < 1e-4f) v.k = 0;
+}
+// ---------- Golpe: batería sintetizada ----------
+// Calcula un golpe completo a 44.1 kHz y devuelve su largo. Las envolventes se multiplican paso a paso, sin exponenciales por muestra.
+const int GN = 132300; static float gA[GN], gB[GN], gP[16];
+EX float *golP() { return gP; }
+EX float *golL() { return gA; }
+EX float *golR() { return gB; }
+struct Ex { float v, k; Ex(float a, float t) : v(a), k(ex(-1 / (44100 * t))) {} float n() { float r = v; v *= k; if (v < 1e-12f) v = 0; return r; } };
+struct Fl { float a, b, c, k, x = 0, y = 0; int t; Fl(int t_, float f, float q) : t(t_) { f = mn(f, 20000) / 88200; float g = sn(f) / sn(f + .25f); k = 1 / q; a = 1 / (1 + g * (g + k)); b = g * a; c = g * b; } float n(float v) { float w = v - y, u = a * x + b * w, z = y + b * x + c * w; x = 2 * u - x + 1e-20f; y = 2 * z - y; return t == 0 ? z : t == 1 ? u * k : v - k * u - z; } };
+EX int golpe(int kind, int seed) { // 0 kick, 1 snare, 2 clap, 3 hat
+  float *p = gP; u32 old = rs; rs = seed * 2654435761u + 99; const float T = 1 / 44100.f; float dr = p[7], D = 1 + dr * dr * 14, dn = 1 / th(D); int n; bool st = false;
+  auto sat = [&](float x) { return th(x * D) * dn; };
+  if (kind == 0) { // tono, golpe, caída, largo, click, brillo, cuerpo
+    n = (int)mn(GN, 44100 * (p[3] * 3.2f + .12f)); Fl e1(1, p[5], .9f), e2(2, p[5] * .6f, .7f); Ex pa(p[1] * .72f, p[2]), pb(p[1] * .28f, p[2] * .16f), am(1, p[3] * .5f), c1(2.2f, .0028f), c2(.8f, .0009f); float ph = 0, hm = p[6], g = 1 + hm * 5; int h = (int)(mn(.03f, p[3] * .12f) * 44100);
+    for (int i = 0; i < n; i++) {
+      ph += mn(p[0] * ex2(pa.n() + pb.n()), 9000) * T; if (ph > 1) ph -= 1; float a = i < h ? 1 : am.n(), y = sn(ph); if (hm > 0) y = y * (1 - hm * .4f) + th(y * g + hm * .25f) * hm * .55f; y = sat(y * a * mn(1, i * T / .0006f + .15f));
+      if (i < 1323) { float c = rnd(); y += (e1.n(c) * c1.n() + e2.n(c) * c2.n()) * p[4]; } gA[i] = y;
+    }
+  } else if (kind == 1) { // tono, cuerpo, largo, bordona, cola, brillo, chasquido
+    n = (int)mn(GN, 44100 * (mx(p[2], p[4]) * 3.2f + .05f)); Fl h(2, mx(300, p[5] * .28f), .7f), b(1, p[5], .75f), c1(2, p[5] * .7f, .8f); float a = 0, c = 0, tb = p[2] * .45f, tn = p[4] * .42f; Ex v(.55f, .012f), ea(1, tb), eb(.55f, tb * .62f), n1(.8f, tn), n2(.35f, tn * .22f), sp(p[6] * 1.3f, .0022f);
+    for (int i = 0; i < n; i++) { float k = 1 + v.n(); a += p[0] * k * T; c += p[0] * 1.79f * k * T; a -= (int)a; c -= (int)c; float w = rnd(), y = (sn(a) * ea.n() + sn(c) * eb.n()) * p[1] * .9f + (h.n(w) * .55f + b.n(w) * 1.2f) * (n1.n() + n2.n()) * p[3] * mn(1, i * T / .0012f); gA[i] = sat(y) + c1.n(w) * sp.n(); }
+  } else if (kind == 2) { // manos, separación, soltura, tono, filo, cola, ancho
+    int N = (int)(p[0] + .5f); st = p[6] > .01f; n = (int)mn(GN, 44100 * (p[5] * 3.2f + p[1] * N * 1.4f + .03f)); float at[8], lv[8]; for (int i = 0; i < N; i++) { at[i] = i ? mx(at[i - 1] + .002f, i * p[1] * (1 + rnd() * p[2] * .6f)) : 0; lv[i] = i == N - 1 ? 1 : .75f + rnd() * .25f * p[2]; }
+    for (int ch = 0; ch <= st; ch++) {
+      Fl a(1, p[3], .7f + p[4] * 3.2f), b(1, p[3] * 2.1f, 1), c(2, p[3] * .55f, .7f); float *o = ch ? gB : gA, e = 0; int k = -1, off = ch ? (int)(p[6] * p[2] * 132) : 0; Ex z(0, .0042f), t1(0, p[5] * .4f), t2(0, .002f);
+      for (int i = 0; i < n; i++) { while (k + 1 < N && i - off >= (int)(at[k + 1] * 44100)) { k++; z = Ex(lv[k], k == N - 1 ? .009f : .0042f); if (k == N - 1) { t1.v = .55f; t2.v = 1; } } e = z.n(); if (k == N - 1) e += t1.n() * (1 - t2.n()); float w = rnd(); o[i] = sat(c.n(a.n(w) * 1.5f + b.n(w) * .35f + w * .1f) * e * 1.6f); }
+    }
+    if (st) for (int i = 0; i < n; i++) gB[i] = gA[i] * (1 - p[6]) + gB[i] * p[6];
+  } else { // tono, metal, largo, filtro, brillo, ataque, ancho
+    st = p[6] > .01f; n = (int)mn(GN, 44100 * (p[2] * 3.4f + .02f)); static const float F[6] = {205.3f, 304.4f, 369.6f, 522.7f, 540, 800}; float ph[6], d[6]; for (int j = 0; j < 6; j++) { ph[j] = j * .137f; d[j] = F[j] * p[0] * 1.35f * T; }
+    Fl a0(2, p[3], .8f), b0(2, p[3] * .9f, .7f), c0(1, mn(15000, p[3] * 1.45f), 1.6f), a1 = a0, b1 = b0, c1 = c0; float td = p[2] * .42f; Ex e1(.85f, td), e2(.15f, td * .2f), e3(p[5] * 1.2f, .0018f);
+    for (int i = 0; i < n; i++) {
+      float s = 0; for (int j = 0; j < 6; j++) { float q = d[j], x = ph[j] += q; if (x >= 1) x = ph[j] -= 1; float y = x < .5f ? 1 : -1; for (int k = 0; k < 2; k++) { float z = k ? (x < .5f ? x + .5f : x - .5f) : x, bl = 0; if (z < q) { z /= q; bl = z + z - z * z - 1; } else if (z > 1 - q) { z = (z - 1) / q; bl = z * z + z + z + 1; } y += k ? -bl : bl; } s += y; }
+      float e = ((e1.n() + e2.n()) * mn(1, i * T / .0004f + .2f) + e3.n()) * 1.5f, m = s * .23f * p[1] + rnd() * (1 - p[1]) * .9f, y; if (st) { float w = rnd() * .3f * p[6]; y = b1.n(a1.n(m - w)); gB[i] = sat((y + c1.n(y) * p[4] * 1.8f) * e); m += w; } y = b0.n(a0.n(m)); gA[i] = sat((y + c0.n(y) * p[4] * 1.8f) * e);
+    }
+  }
+  float m = 1e-9f; for (int c = 0; c <= st; c++) { float *o = c ? gB : gA; for (int i = 0; i < n; i++) { if (n - i < 900) o[i] *= (n - i) / 900.f; m = mx(m, ab(o[i])); } } m = .95f / m; for (int i = 0; i < n; i++) gA[i] *= m; if (st) for (int i = 0; i < n; i++) gB[i] *= m;
+  rs = old; return st ? -n : n;
 }
 static float oL[B], oR[B], kl[B], cs[16], cm[1024]; static u32 cw = 0;
 EX float *outL() { return oL; }
