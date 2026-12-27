@@ -389,7 +389,7 @@ static void start(const Ev &e) {
     if (P[MONO] > 0) for (V &o : vs) if (&o != &v && o.k == SYN && o.ch == e.ch) { o.bye = 1; o.tv = .01f; }
   } else if (v.k != CLK) {
     Slot &s = SL[e.sl]; if (!s.d) { v.k = 0; return; }
-    v.inc = s.sr * ISR * ex2(e.n / 12); v.pos = e.o * s.sr; v.end = s.n; v.hat = e.fl == 2; v.amp = s.ch > 1 ? 1 : .7071f; bool h = e.k == SMP && e.fl < 4;
+    v.inc = s.sr * ISR * ex2(e.n / 12); v.pos = e.o * s.sr; v.end = e.k == CLP && e.d > 0 ? mn(s.n, (float)(v.pos + e.d * s.sr)) : s.n; v.hat = e.fl == 2; v.amp = s.ch > 1 ? 1 : .7071f; bool h = e.k == SMP && e.fl < 4;
     v.fi = e.k == CLP ? e.fl == 8 && e.o == 0 ? .0003f : .004f : h ? .0002f : .0015f; v.fo = h ? 0 : .004f;
     if (v.pos >= v.end) v.k = 0;
     if (e.k == PNO) { v.fi = mx(.0008f, c->Q[3]); v.fo = .01f; v.u[0] = e.fl; for (V &o : vs) if (&o != &v && o.k == PNO && o.ch == v.ch && o.u[0] == e.fl && !o.bye) { o.bye = 1; o.tv = .06f; } } // repetir una tecla apaga la anterior
@@ -430,7 +430,7 @@ static void syn(V &v, int o) {
 }
 static void smp(V &v, int o) {
   Slot &s = SL[v.sl]; Ch &c = C[v.ch]; if (!s.d) { v.k = 0; return; } c.used = 1; float kb = v.bye ? ex(-ISR / v.tv) : 1, a = v.v * v.amp / 32768, fi = 1 / (v.fi * SR), fo = v.fo ? v.inc > 0 ? 1 / (v.fo * SR * (float)v.inc) : 0 : 0;
-  const short *d = s.d; int C2 = s.ch > 1, N = s.n;
+  const short *d = s.d; int C2 = s.ch > 1, N = mn(s.n, (float)v.end);
   for (; o < B; o++) {
     int i = (int)v.pos; if (i >= N) { v.k = 0; return; } float r = v.pos - i, y[2];
     for (int h = 0; h <= C2; h++) { const short *q = d + h; int S = s.ch; float m1 = q[(i ? i - 1 : 0) * S], p0 = q[i * S], p1 = i + 1 < N ? q[(i + 1) * S] : 0, p2 = i + 2 < N ? q[(i + 2) * S] : 0, k1 = (p1 - m1) * .5f, k2 = m1 - 2.5f * p0 + 2 * p1 - .5f * p2, k3 = (p2 - m1) * .5f + 1.5f * (p0 - p1); y[h] = ((k3 * r + k2) * r + k1) * r + p0; }
