@@ -246,21 +246,36 @@ static void fx(Fx &f, float *L, float *R) {
   for (int k = 0; k < 4; k++) f.q[k] += (f.p[k] - f.q[k]) * .16f;
   float *p = f.q, *s = f.s; u32 w = f.w;
   switch (f.type) {
-    case DUCK: { // valores: fuerza, largo, espera, curva, división en pasos, banda, canal que dispara (-1 el ritmo, -2 nadie), es audio
-      float *P = f.m; if (!s[7]) { s[7] = 1; s[0] = 1; } int src = (int)P[6]; float dv = mx(1, P[4]), ln = cl(P[1], .02f, 1), k = 1 - ex(-ISR / .001f), g = s[0], ph = 9; bool sp = P[5] < 14; if (src >= 0 && P[7] > 0) C[src].det = 1;
-      float w0 = mn(ex2(P[5]), 18000) * ISR * .5f, t = sn(w0) / sn(w0 + .25f), a1 = 1 / (1 + t * (t + 1.41421356f)), a2 = t * a1, a3 = t * a2;
+    case DUCK: { // valores: fuerza, largo, espera, curva, división en pasos, banda, canal que dispara (-1 el ritmo, -2 nadie), es audio,
+      // número de puntos (0: curva fija de espera y curva), destino (0 volumen, 1 filtro, 2 paneo), fase, resonancia y luego x, y, tensión de cada punto
+      float *P = f.m, *Z = P + 60; int src = (int)P[6], n = (int)P[8], tg = (int)P[9]; float rest = tg == 2 ? .5f : 1;
+      if (!s[7]) { s[7] = 1; s[0] = rest; for (int i = 0; i < 36; i++) Z[i] = 0; }
+      float dv = mx(1, P[4]), ln = cl(P[1], .02f, 1), k = 1 - ex(-ISR / .001f), g = s[0], ph = 9; bool sp = P[5] < 14; if (src >= 0 && P[7] > 0) C[src].det = 1;
+      auto pw = [](float u, float e) { return u <= 0 ? 0.f : ex2(lg2(u) * e); };
+      float a1 = 0, a2 = 0, a3 = 0, kq = tg == 1 ? 1.42f * ex2(-4 * cl(P[11], 0, 1)) : 1.41421356f;
+      auto co = [&](float w0) { float t = sn(w0) / sn(w0 + .25f); a1 = 1 / (1 + t * (t + kq)); a2 = t * a1; a3 = t * a2; };
+      auto sv = [&](float in, float *q, float *x) { float w = in - q[1], u = a1 * q[0] + a2 * w, lo = q[1] + a2 * q[0] + a3 * w; q[0] = 2 * u - q[0] + 1e-20f; q[1] = 2 * lo - q[1]; x[0] = lo; x[1] = in - kq * u - lo; };
+      if (!tg && sp) co(mn(ex2(P[5]), 18000) * ISR * .5f);
       for (int o = 0; o < B; o += 16) {
         double T = now0 + (o + 16) * (double)ISR; ph = 9;
-        if (src == -1) { if (btOn) { double q = ((T - bt.t) / bt.sp + bt.s) / dv; ph = (float)(q - __builtin_floor(q)); } }
-        else if (src >= 0) { Ch &c = C[src]; double z = T >= c.trg ? c.trg : c.trg0; ph = (float)mn((float)((T - z) / (dv * SPS)), 9); }
-        float y = 1, x = ph / ln; if (x < 1) { float u = x <= P[2] ? 0 : (x - P[2]) / (1 - P[2]); u = u * u * (3 - 2 * u); y = u <= 0 ? 0 : ex2(lg2(u) * P[3]); } y = 1 - P[0] * (1 - y);
-        for (int j = o; j < o + 16; j++) {
+        if (src == -1) { if (btOn) { double q = ((T - bt.t) / bt.sp + bt.s) / dv + P[10]; ph = (float)(q - __builtin_floor(q)); } }
+        else if (src >= 0) { Ch &c = C[src]; double z = T >= c.trg ? c.trg : c.trg0; if (z > -1e8) ph = (float)mn((float)((T - z) / (dv * SPS)), 8.9f); }
+        float y = rest, x = ph / ln;
+        if (ph < 9) {
+          if (n > 1) {
+            float *q = P + 12; y = q[n * 3 - 2];
+            if (x < 1) { int i = 0; while (i < n - 2 && x >= q[i * 3 + 3]) i++; q += i * 3; float d = q[3] - q[0], u = d > 1e-5f ? cl((x - q[0]) / d, 0, 1) : 1, c = q[2]; if (c > 0) u = 1 - pw(1 - u, 1 + c * 5); else if (c < 0) u = pw(u, 1 - c * 5); y = q[1] + (q[4] - q[1]) * u; }
+          } else if (x < 1) { float u = x <= P[2] ? 0 : (x - P[2]) / (1 - P[2]); y = pw(u * u * (3 - 2 * u), P[3]); } else y = 1;
+          y = tg == 2 ? .5f + (y - .5f) * P[0] : 1 - P[0] * (1 - y);
+        }
+        if (tg == 1) { // pasa bajos: la curva recorre de 40 Hz a 18 kHz; abierto del todo no toca el sonido
+          float e = g + (y - g) * .3f, dry = cl((e - .97f) * 33.4f, 0, 1); co(mn(40 * ex2(8.814f * e), SR * .45f) * ISR * .5f);
+          for (int j = o; j < o + 16; j++) { float v[2]; g += (y - g) * k; sv(L[j], Z, v); L[j] = v[0] + (L[j] - v[0]) * dry; sv(R[j], Z + 2, v); R[j] = v[0] + (R[j] - v[0]) * dry; }
+        } else if (tg == 2) for (int j = o; j < o + 16; j++) { g += (y - g) * k; float p = g * 2 - 1; if (p > 0) L[j] *= 1 - p; else R[j] *= 1 + p; }
+        else for (int j = o; j < o + 16; j++) {
           g += (y - g) * k; if (!sp) { L[j] *= g; R[j] *= g; continue; }
           // cruce de 24 dB por octava que suma plano: solo baja lo que está bajo el corte
-          for (int c = 0; c < 2; c++) {
-            float &v = c ? R[j] : L[j], *z = P + 60 + c * 6, x[2]; auto sv = [&](float in, float *q) { float w = in - q[1], u = a1 * q[0] + a2 * w, lo = q[1] + a2 * q[0] + a3 * w; q[0] = 2 * u - q[0] + 1e-20f; q[1] = 2 * lo - q[1]; x[0] = lo; x[1] = in - 1.41421356f * u - lo; };
-            sv(v, z); float lo = x[0], hi = x[1]; sv(lo, z + 2); lo = x[0]; sv(hi, z + 4); v = lo * g + x[1];
-          }
+          for (int c = 0; c < 2; c++) { float &v = c ? R[j] : L[j], *z = Z + c * 6, x[2]; sv(v, z, x); float lo = x[0], hi = x[1]; sv(lo, z + 2, x); lo = x[0]; sv(hi, z + 4, x); v = lo * g + x[1]; }
         }
       }
       s[0] = g; if (vis) { dkPh = ph; dkG = g; } break;
