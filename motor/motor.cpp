@@ -390,7 +390,7 @@ static void start(const Ev &e) {
   } else if (v.k != CLK) {
     Slot &s = SL[e.sl]; if (!s.d) { v.k = 0; return; }
     v.inc = s.sr * ISR * ex2(e.n / 12); v.pos = e.o * s.sr; v.end = s.n; v.hat = e.fl == 2; v.amp = s.ch > 1 ? 1 : .7071f; bool h = e.k == SMP && e.fl < 4;
-    v.fi = e.k == CLP ? .004f : h ? .0002f : .0015f; v.fo = h ? 0 : .004f;
+    v.fi = e.k == CLP ? e.fl == 8 && e.o == 0 ? .0003f : .004f : h ? .0002f : .0015f; v.fo = h ? 0 : .004f;
     if (v.pos >= v.end) v.k = 0;
     if (e.k == PNO) { v.fi = mx(.0008f, c->Q[3]); v.fo = .01f; v.u[0] = e.fl; for (V &o : vs) if (&o != &v && o.k == PNO && o.ch == v.ch && o.u[0] == e.fl && !o.bye) { o.bye = 1; o.tv = .06f; } } // repetir una tecla apaga la anterior
   }
@@ -494,6 +494,11 @@ EX float *outL() { return oL; }
 EX float *outR() { return oR; }
 EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1}; return 1; }
 EX void noteOff(int id, double t) { for (V &v : vs) if ((v.k == SYN || v.k == PRI || v.k == PNO) && v.id == id) v.tr = t < v.t + .01 ? v.t + .01 : t; for (int i = 0; i < evn; i++) if (ev[i].id == id) ev[i].d = mx(.01f, t - ev[i].t); }
+// canales convertidos en audio: leer el sonido de un canal y cortar su audio cuando vuelve en vivo
+EX float *chL(int c) { return C[c].L; }
+EX float *chR(int c) { return C[c].R; }
+EX int chU(int c) { return C[c].used; }
+EX void cut(int c) { for (V &v : vs) if (v.k == CLP && v.ch == c) { v.bye = 1; v.tv = .012f; } for (int i = 0; i < evn; i++) if (ev[i].k == CLP && ev[i].ch == c) ev[i].on = 0; }
 EX void hush() { evn = rn = btOn = btW = 0; for (V &v : vs) if (v.k) { v.bye = 1; v.tv = .012f; } }
 EX void process(double t0) {
   now0 = t0; ramps();
