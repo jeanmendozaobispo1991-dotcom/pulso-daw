@@ -52,6 +52,8 @@ public class Main extends Activity {
             return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
           List<String> q = r.getUrl().getPathSegments();
           if (HOST.equals(r.getUrl().getHost()) && q.size() > 0) {
+            if (q.get(0).equals("piano.bin"))
+              return new WebResourceResponse("application/octet-stream", null, getAssets().open("piano.bin"));
             if (q.get(0).equals("audios.json"))
               return new WebResourceResponse("application/json", "utf-8", new ByteArrayInputStream(audios().getBytes("UTF-8")));
             if (q.get(0).equals("audio") && q.size() == 2)

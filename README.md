@@ -18,3 +18,5 @@ Cada cambio en `main` compila la app y publica `Pulso.apk` en Releases. La firma
 ## Créditos
 
 Iconos de [Lucide](https://github.com/lucide-icons/lucide) (ISC) y tipografía [Barlow](https://github.com/jpt/barlow) (OFL 1.1). Licencias completas en `assets/licencias.txt`.
+
+Piano: [Salamander Grand Piano V3](https://github.com/sfzinstruments/SalamanderGrandPiano), Yamaha C5 grabado por Alexander Holm (CC BY 3.0). Se eligieron 69 grabaciones y se recortaron, afinaron, nivelaron y comprimieron.
