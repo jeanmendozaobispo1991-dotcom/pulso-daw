@@ -2,3 +2,4 @@ out/
 *.apk
 *.idsig
 pulso.keystore
+__pycache__/
