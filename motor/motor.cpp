@@ -708,11 +708,43 @@ EX float *chR(int c) { return C[c].R; }
 EX int chU(int c) { return C[c].used; }
 EX void cut(int c) { for (V &v : vs) if (v.k == CLP && v.ch == c) { v.bye = 1; v.tv = .012f; } for (int i = 0; i < evn; i++) if (ev[i].k == CLP && ev[i].ch == c) ev[i].on = 0; }
 EX void hush() { evn = rn = btOn = btW = 0; for (V &v : vs) if (v.k) { v.bye = 1; v.tv = .012f; } }
+// ---------- espectro ----------
+// Mide hasta dos canales a la vez con un banco de filtros por octava. Solo trabaja con la pantalla abierta.
+// Las dos octavas altas van a frecuencia completa; cada octava siguiente, a la mitad: así todo el banco cuesta casi lo mismo que ellas.
+struct SpS { float z[12][6][4], d[11][6], ms[66], pk[66]; int ph[11]; };
+static SpS spS[4]; static int spCh[2] = {-1, -1}, spDet = 0, spB = 3, spN = 31, spSeen = 0; static unsigned spW = 0;
+static float spR[4][8192], spK[135], spA[12];
+EX float *spC() { return spK; } EX float *spRing(int i) { return spR[i]; } EX float *spMs(int i) { return spS[i].ms; } EX float *spPk(int i) { return spS[i].pk; } EX unsigned spPos() { return spW; }
+EX void spSet(int a, int b, int det, int bpo, int n, float tau) {
+  spCh[0] = a; spCh[1] = b; spDet = det; spB = bpo; spN = n; for (int g = 0; g < 12; g++) spA[g] = 1 - ex(-ISR * (g < 2 ? 1 : 1 << (g - 1)) / tau);
+  __builtin_memset(spS, 0, sizeof spS); __builtin_memset(spR, 0, sizeof spR);
+}
+static void spRun(SpS &s, const float *x) {
+  float b[B]; for (int j = 0; j < B; j++) b[j] = x[j]; int n = B, k = spN - 1;
+  for (int g = 0; k >= 0; g++) {
+    if (g > 1) { // paso bajo y quedarse con una de cada dos
+      float *d = s.d[g - 2]; int m = 0, &h = s.ph[g - 2]; const float *c = spK + 120;
+      for (int j = 0; j < n; j++) { float v = b[j]; for (int q = 0; q < 3; q++) { const float *e = c + q * 5; float *z = d + q * 2, y = e[0] * v + z[0]; z[0] = e[1] * v - e[3] * y + z[1]; z[1] = e[2] * v - e[4] * y + 1e-18f; v = y; } if (h ^= 1) b[m++] = v; }
+      n = m;
+    }
+    for (int i = spB - 1; i >= 0 && k >= 0; i--, k--) {
+      const float *c = spK + (g ? 60 : 0) + i * 10; float *z = s.z[g][i], e = s.ms[k], p = s.pk[k], a = spA[g];
+      for (int j = 0; j < n; j++) { float y = c[0] * b[j] + z[0]; z[0] = z[1] - c[3] * y; z[1] = -c[0] * b[j] - c[4] * y + 1e-18f; float w = c[5] * y + z[2]; z[2] = z[3] - c[8] * w; z[3] = -c[5] * y - c[9] * w + 1e-18f; e += (w * w - e) * a; p = mx(p, ab(w)); }
+      s.ms[k] = e + 1e-20f; s.pk[k] = p;
+    }
+  }
+}
+static void spTap(int q, const float *L, const float *R) {
+  static const float Z[B] = {}; if (!L) L = R = Z; float *u = spR[q * 2] + (spW & 8191), *v = spR[q * 2 + 1] + (spW & 8191); spSeen |= 1 << q;
+  for (int j = 0; j < B; j++) { u[j] = spDet == 0 ? (L[j] + R[j]) * .5f : spDet == 2 ? R[j] : L[j]; v[j] = R[j]; }
+  spRun(spS[q * 2], u); if (spDet == 3) spRun(spS[q * 2 + 1], v);
+}
+static void spEnd() { if (spCh[0] < 0) return; for (int q = 0; q < 2; q++) if (spCh[q] >= 0 && !(spSeen >> q & 1)) spTap(q, 0, 0); spSeen = 0; spW += B; }
 EX void process(double t0) {
   now0 = t0; ramps();
   // en silencio no se calcula nada
   static float still = 0; bool any = evn || rn; for (V &v : vs) any |= v.k != 0; if (!any) for (int i = 0; i < nC; i++) any |= C[i].idle < 2.5f;
-  still = any ? 0 : still + B * ISR; if (still > 5) { for (int j = 0; j < B; j++) oL[j] = oR[j] = 0; scopeW = (scopeW + B) & 4095; return; }
+  still = any ? 0 : still + B * ISR; if (still > 5) { for (int j = 0; j < B; j++) oL[j] = oR[j] = 0; scopeW = (scopeW + B) & 4095; spEnd(); return; }
   double end = t0 + B * (double)ISR; int k = 0; if (btW && btN.t < end) { bt = btN; btW = 0; }
   for (int i = 0; i < nC; i++) { Ch &c = C[i]; c.used = 0; }
   // arranca lo que toca en este bloque, en orden
@@ -745,6 +777,7 @@ EX void process(double t0) {
     }
     c.peak = mx(c.peak, pk); c.idle = pk > 1e-5f ? 0 : c.idle + B * ISR;
     if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
+    if (i == spCh[0]) spTap(0, c.L, c.R); if (i == spCh[1]) spTap(1, c.L, c.R);
   }
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
   static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
@@ -753,6 +786,7 @@ EX void process(double t0) {
   for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);
   if (!cap) comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
   for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
-  scopeW = (scopeW + B) & 4095;
+  if (spCh[0] == MASTER) spTap(0, oL, oR); if (spCh[1] == MASTER) spTap(1, oL, oR);
+  spEnd(); scopeW = (scopeW + B) & 4095;
   M.peak = mx(M.peak, pk);
 }
