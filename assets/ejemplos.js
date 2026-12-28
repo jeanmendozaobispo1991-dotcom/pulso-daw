@@ -24,7 +24,7 @@ const b4=(r,b,g=.92)=>{const T={x:0,o:12,5:7,7:10,s:1,3:3},p=[...b.replace(/\s/g
 /* corta en el paso z: el silencio antes del drop */
 const cut=(a,z=56)=>a.filter(n=>n.s<z).map(n=>({...n,l:Math.min(n.l,z-n.s)}));
 /* subida: el kick y la caja se doblan y la caja va subiendo de tono */
-const UPK='x...x...x...x... x...x...x...x... x.x.x.x.x.x.x.x. x.x.x.x.........',UPS=D('x...x...x...x... x.x.x.x.x.x.x.x. x.x.x.x.x.x.x.x. xxxxxxxx........').map(n=>({...n,n:60+Math.round(n.s/6),v:.45+n.s*.008})),CR='x...............................................................';
+const UPK='x...x...x...x... x...x...x...x... x.x.x.x.x.x.x.x. x.x.x.x.........',UK=()=>D(UPK).map(n=>({...n,v:.35+n.s*.006})),UPS=D('x...x...x...x... x.x.x.x.x.x.x.x. x.x.x.x.x.x.x.x. xxxxxxxx........').map(n=>({...n,n:60+Math.round(n.s/6),v:.35+n.s*.007})),CR='x...............................................................';
 
 const SONGS=[
 /* ------------------------------------------------------------------ */
@@ -175,7 +175,7 @@ p:(A=['G3 Bb3 Eb4 G4','A3 C4 F4 A4','Bb3 D4 G4 Bb4','A3 D4 F#4 A4'],R=['Eb2','F2
 a:{Kick:'K K K KR . . KR KT KT KT KT . KR KT KT KT KT K',Batería:'. H1 H2 H2 . . RO H2 H2 H2 H2 . RO H2 H2 H2 H2 H1',Bajo:'. B0 B0 B0 . . . B B B B . . B B B B B0',Sierras:'. . . . . CL CL C C C C CL CL C C C C .',Himno:'. . . . . . L L L2 L L2 . L L2 L L2 L .',Piano:'. . . . N N . . . . . N . . . . . N','Colchón':'A . . . A A A . . . . A A . . . . A',Efectos:'. . . S Z . S . . . . Z S . . . . Z'},
 au:[['super','LOG',[[20,8],[27.9,13],[28,13],[44,8.5],[51.9,13.2]]]]},
 /* ------------------------------------------------------------------ */
-{n:'Colmillo',v:3,g:'Dubstep',bpm:140,sw:0,d:'Un gruñido que habla y otro que le contesta',m:[['clp',{t:-4,g:6,k:.25,o:1}],['lim',{g:12.5,c:-1,r:.08,st:1}]],
+{n:'Colmillo',v:4,g:'Dubstep',bpm:140,sw:0,d:'Un gruñido que habla y otro que le contesta',m:[['clp',{t:-4,g:6,k:.25,o:1}],['lim',{g:12.5,c:-1,r:.08,st:1}]],
 c:{kick:['4:Kick dubstep','kick',{p:{f:43.65}}],sn:['4:Snare dubstep','snare'],cl:['4:Clap dubstep','clap'],ch:['4:Hat dubstep','hat',{pan:.1}],cr:['4:Crash dubstep','oh'],
  sub:['2:Sub limpio','sub'],yoi:['5:Yoi yoi','bass',{p:{m1:0},fx:[HP(100)]}],gru:['5:Gruñido','bass',{p:{m1:0},fx:[HP(100),['ott',{d:.5}]]}],moto:['5:Motosierra','bass',{fx:[HP(100)]}],chi:['5:Chillido','bass',{fx:[HP(150),RV(.12,.3)]}],
  pad:['5:Aurora boreal','pad'],caja:['5:Gota de vidrio','lead2'],lead:['5:Láser vocal','lead'],sube:['2:Despegue','fx']},
@@ -185,16 +185,16 @@ p:(A=['F3 Ab3 C4 Eb4','Db3 F3 Ab3 C4','Ab3 C4 Eb4 G4','C3 E3 G3 Bb3'],R=['F1','F
  R0:['Hats',{ch:D('x...x...x...x.xx'),cr:D(CR)}],
  R1:['Medio tiempo',{kick:D('x............... x...........x... x.....x......... x.....x...x.....'),sn:D('........x.......'),cl:D('........x.......'),ch:D('..x...x...x...x.'),cr:D(CR)}],
  R2:['Medio tiempo 2',{kick:D('x.....x......... x...........x... x.....x...x..... x...x...........'),sn:D('........x.......','........x...x.xx'),cl:D('........x.......'),ch:D('x.x.x.x.x.x.x.x.'),cr:D(CR)}],
- RO:['Subida de batería',{kick:D(UPK),sn:UPS,chi:q('.:58 F2:5 .:1')}],
+ RO:['Subida de batería',{kick:UK(),sn:UPS,chi:q('.:58 F2:5 .:1')}],
  B1:['Pregunta y respuesta',{yoi:b4(R,'x_________...... x_________...... x_________...... x___x_____......'),gru:b4(R,'..........x_____ ..........x_o_x_ ..........x_____ ................'),moto:b4(R,'................ ................ ................ ..........x.x.x.'),sub:b4(R,'x_________x_____ x_________x_x_x_ x_________x_____ x___x_____x.x.x.')}],
  B2:['Respuesta en tresillos',{yoi:b4(R,'x________....... x_________...... x________....... ................'),moto:[...b3(R,'.......xxxx. ............ .......xxxx. ............')],gru:b4(R,'................ ..........x_____ ................ x_____..........'),chi:b4(R,'................ ................ ................ ..........o_o_o_'),sub:[...b4(R,'x_____.......... x_____....x_____ x_____.......... x_____....x_x_x_'),...b3(R,'.......xxxx. ............ .......xxxx. ............')]}],
  B3:['Cambio de sonido',{moto:b4(Q,'x_x_x_____...... x_x_x_____...... x_x_x_____...... x_x_x_____......'),yoi:b4(Q,'..........x_____ ..........x_____ ..........x_____ ................'),chi:b4(Q,'................ ................ ................ ..........o___o_'),sub:b4(Q,'x_x_x_____x_____ x_x_x_____x_____ x_x_x_____x_____ x_x_x_____x___x_')}],
  A:['Fondo',{pad:ac(A,'x...............',1)}],AC:['Fondo con corte',{pad:cut(ac(A,'x...............',1))}],C:['Gotas',{caja:q('F4:4 C5:4 Ab4:4 Eb4:4 Db4:4 Ab4:4 F4:8 Eb4:4 C5:4 Ab4:4 G4:4 E4:4 G4:4 Bb4:8')}],
  L:['Voz',{lead:q('F4:6 G4:2 Ab4:8 Ab4:6 F4:2 Db4:8 Eb4:6 F4:2 C5:8 Bb4:6 G4:2 E4:8')}],LC:['Voz con corte',{lead:cut(q('F4:6 G4:2 Ab4:8 Ab4:6 F4:2 Db4:8 Eb4:6 F4:2 C5:8 Bb4:6 G4:2 E4:8'))}],S:['Subida',{sube:q('F3:56 .:8')}]}),
 a:{Batería:'. R0 R0 RO R1 R2 R1 R2 . R0 RO R1 R2 R1 R2 R0',Bajos:'. . . . B1 B2 B1 B3 . . . B2 B3 B2 B3 .',Fondo:'A A A AC . . . . A A AC . . . . A',Gotas:'C C C . . . . . C C . . . . . C',Voz:'. . L LC . . . . . L LC . . . . .',Efectos:'. . . S . . . . . . S . . . . .'},
-au:[['pad','LOG',[[0,8],[15.4,13],[32,8.5],[43.4,13]]],['yoi','p.fv',[[16,.3],[31.9,.5],[44,.3],[59.9,.7]]]]},
+au:[['*','fx.lim.g',[[0,11.5],[11.9,11.5],[12,9.0],[15.9,9.0],[16,12.5],[31.9,12.5],[32,11.5],[39.9,11.5],[40,9.0],[43.9,9.0],[44,12.5]]],['pad','LOG',[[0,8],[15.4,13],[32,8.5],[43.4,13]]],['yoi','p.fv',[[16,.3],[31.9,.5],[44,.3],[59.9,.7]]]]},
 /* ------------------------------------------------------------------ */
-{n:'Engranaje',v:3,g:'Riddim',bpm:145,sw:0,d:'Un solo bajo en tresillos, repetido y con silencios',m:[['clp',{t:-4,g:7,k:.15,o:1}],['lim',{g:13,c:-1,r:.06,st:2}]],
+{n:'Engranaje',v:4,g:'Riddim',bpm:145,sw:0,d:'Un solo bajo en tresillos, repetido y con silencios',m:[['clp',{t:-4,g:7,k:.15,o:1}],['lim',{g:13,c:-1,r:.06,st:2}]],
 c:{kick:['4:Kick riddim','kick',{p:{f:46.25}}],sn:['4:Snare riddim','snare'],cl:['4:Clap riddim','clap'],ch:['4:Hat riddim','hat'],cr:['4:Crash dubstep','oh'],
  sub:['2:Sub limpio','sub'],rid:['5:Riddim seco','bass',{fx:[HP(100)]}],mar:['5:Martillazo','bass',{fx:[HP(100)]}],yoi:['5:Yoi yoi','bass',{fx:[HP(120),RV(.1,.3)]}],
  pad:['5:Niebla cálida','pad'],camp:['5:Chispa digital','arp'],sube:['5:Subida de tabla','fx']},
@@ -205,16 +205,16 @@ p:(F=['F#1','F#1','F#1','F#1'],A=['F#3 A3 C#4','F#3 A3 C#4','D3 F#3 A3','C#3 F3 
  R0:['Hats',{ch:D3('x.xx.xx.xx.x'),cr:D(CR)}],
  R1:['Ritmo',{kick:D3('x........... x.........x. x........... x....x....x.'),sn:D3('......x.....'),cl:D3('......x.....'),ch:D3('x.xx.xx.xx.x'),cr:D(CR)}],
  R2:['Ritmo con relleno',{kick:D3('x.........x. x....x....x. x.........x. x..x........'),sn:D3('......x..... ......x..... ......x..... ......x..xxx'),cl:D3('......x.....'),ch:D3('x.xx.xx.xx.x'),cr:D(CR)}],
- RO:['Subida de batería',{kick:D(UPK),sn:UPS,yoi:q('.:58 F#2:5 .:1')}],
+ RO:['Subida de batería',{kick:UK(),sn:UPS,yoi:q('.:58 F#2:5 .:1')}],
  B1:['Riddim A',{rid:b3(F,u1),mar:b3(F,m1),sub:[...b3(F,u1),...b3(F,m1)]}],
  B2:['Riddim B',{rid:b3(F,u2),mar:b3(F,m2),sub:[...b3(F,u2),...b3(F,m2.replace(/o/g,'x'))]}],
  B3:['Riddim A con respuesta',{rid:b3(F,'x_xx_x__.... x_xx_x__x_x_ x_xx_x__.... x_x_x___....'),yoi:b3(F,'........x___ ............ ........x___ ............'),mar:b3(F,'............ ............ ............ ........sxx.'),sub:b3(F,'x_xx_x__x___ x_xx_x__x_x_ x_xx_x__x___ x_x_x___xxx.')}],
  B0:['Aviso',{rid:b3(F,'x_xx_x...... ............ x_xx_x...... ............')}],
  A:['Niebla',{pad:ac(A,'x...............',1)}],AC:['Niebla con corte',{pad:cut(ac(A,'x...............',1))}],C:['Chispas',{camp:ar(A,'0..1..2...1..A..')}],S:['Subida',{sube:q('F#3:56 .:8')}]}),
 a:{Batería:'. . R0 RO R1 R2 R1 R2 . R0 RO R1 R2 R1 R2 .',Bajos:'. . B0 . B1 B1 B1 B2 . B0 . B1 B3 B1 B2 .',Niebla:'A A A AC . . . . A A AC . . . . A',Chispas:'. C C . . . . . C C . . . . . C',Efectos:'. . . S . . . . . . S . . . . .'},
-au:[['pad','LOG',[[0,8],[15.4,12.5],[32,8],[43.4,12.5]]],['rid','LOG',[[16,7.7],[31.9,8.3],[44,7.7],[59.9,8.8]]]]},
+au:[['*','fx.lim.g',[[0,12],[11.9,12],[12,9.5],[15.9,9.5],[16,13],[31.9,13],[32,12],[39.9,12],[40,9.5],[43.9,9.5],[44,13]]],['pad','LOG',[[0,8],[15.4,12.5],[32,8],[43.4,12.5]]],['rid','LOG',[[16,7.7],[31.9,8.3],[44,7.7],[59.9,8.8]]]]},
 /* ------------------------------------------------------------------ */
-{n:'Avispero',v:3,g:'Riddim',bpm:150,sw:0,d:'Más rápido y sucio: metal en tresillos y alarma',m:[['clp',{t:-5,g:7,k:.1,o:1}],['lim',{g:13.5,c:-1,r:.05,st:2}]],
+{n:'Avispero',v:4,g:'Riddim',bpm:150,sw:0,d:'Más rápido y sucio: metal en tresillos y alarma',m:[['clp',{t:-5,g:7,k:.1,o:1}],['lim',{g:13.5,c:-1,r:.05,st:2}]],
 c:{kick:['4:Kick tearout','kick',{p:{f:41.2}}],sn:['4:Snare metálica','snare',{p:{f:250,nd:.2}}],cl:['4:Clap riddim','clap'],ch:['4:Hat riddim','hat',{pan:-.1}],cr:['4:Crash dubstep','oh'],
  sub:['2:Sub limpio','sub'],mar:['5:Martillazo','bass',{p:{m1:0},fx:[HP(100)]}],moto:['5:Motosierra','bass',{p:{l1:2.6667,m1:0},fx:[HP(100)]}],chi:['5:Chillido','bass',{fx:[HP(150),RV(.1,.3)]}],
  alarma:['5:Alarma','lead2',{fx:[RV(.3)]}],pad:['5:Turbina','pad'],sube:['2:Despegue','fx']},
@@ -225,15 +225,15 @@ p:(E=['E1','E1','E1','E1'],G=['E1','E1','G1','F1'],A=['E3 G3 B3','E3 G3 B3','G3 
  R0:['Hats',{ch:D3('x.xx.xx.xx.x'),cr:D(CR)}],
  R1:['Ritmo',{kick:D3('x.........x. x....x....x. x.........x. x....x......'),sn:D3('......x.....'),cl:D3('......x.....'),ch:D3('xoxxoxxoxxox'),cr:D(CR)}],
  R2:['Ritmo con relleno',{kick:D3('x..x......x. x....x....x. x..x......x. xx.xx.......'),sn:D3('......x..... ......x..... ......x..... ......x.xxxx'),cl:D3('......x.....'),ch:D3('xoxxoxxoxxox'),cr:D(CR)}],
- RO:['Subida de batería',{kick:D(UPK),sn:UPS,chi:q('.:58 E2:5 .:1')}],
+ RO:['Subida de batería',{kick:UK(),sn:UPS,chi:q('.:58 E2:5 .:1')}],
  B1:['Enjambre A',{mar:b3(E,u),moto:b3(E,v),chi:b3(E,'............ ............ ............ ........oooo'),sub:[...b3(E,u),...b3(E,v),...b3(E,'............ ............ ............ ........xxxx')]}],
  B2:['Enjambre B',{moto:b3(G,w),mar:b3(G,y),sub:[...b3(G,w),...b3(G,y)]}],
  B3:['Enjambre A con cambio',{mar:b3(E,u.slice(0,39)+'xxx......'),chi:b3(E,'............ ........o_o_ ............ ............'),moto:b3(E,'............ ............ ............ ........s_x_'),sub:[...b3(E,u.slice(0,39)+'xxx......'),...b3(E,'............ ........x_x_ ............ ........s_x_')]}],
  AL:['Alarma',{alarma:q('E4:8 .:8 E4:8 .:8 G4:8 .:8 F4:8 .:8')}],A:['Turbina',{pad:ac(A,'x...............',1)}],AC:['Turbina con corte',{pad:cut(ac(A,'x...............',1))}],S:['Subida',{sube:q('E3:56 .:8')}]}),
 a:{Batería:'. R0 R0 RO R1 R2 R1 R2 . R0 RO R1 R2 R1 R2 .',Bajos:'. . . . B1 B1 B3 B2 . . . B3 B2 B1 B2 .',Alarma:'AL AL AL AL . . . . AL AL AL . . . . AL',Turbina:'A A A AC . . . . A A AC . . . . A',Efectos:'. . . S . . . . . . S . . . . .'},
-au:[['pad','LOG',[[0,7.5],[15.4,12.5],[32,8],[43.4,12.5]]],['mar','LOG',[[16,8.6],[31.9,9.2],[44,8.6],[59.9,9.8]]]]},
+au:[['*','fx.lim.g',[[0,12.5],[11.9,12.5],[12,10.0],[15.9,10.0],[16,13.5],[31.9,13.5],[32,12.5],[39.9,12.5],[40,10.0],[43.9,10.0],[44,13.5]]],['pad','LOG',[[0,7.5],[15.4,12.5],[32,8],[43.4,12.5]]],['mar','LOG',[[16,8.6],[31.9,9.2],[44,8.6],[59.9,9.8]]]]},
 /* ------------------------------------------------------------------ */
-{n:'Cielo roto',v:2,g:'Dubstep melódico',bpm:150,sw:0,d:'Piano, sierras enormes y un gruñido que responde',m:[['clp',{t:-3,g:4,k:.5,o:1}],['lim',{g:9,c:-1,r:.12,st:0}]],
+{n:'Cielo roto',v:3,g:'Dubstep melódico',bpm:150,sw:0,d:'Piano, sierras enormes y un gruñido que responde',m:[['clp',{t:-3,g:4,k:.5,o:1}],['lim',{g:9,c:-1,r:.12,st:0}]],
 c:{kick:['4:Kick dubstep','kick',{p:{f:49,d:.26}}],sn:['4:Snare cañón','snare'],cl:['4:Clap dubstep','clap'],ch:['4:Hat dubstep','hat'],cr:['4:Crash dubstep','oh'],
  sub:['2:Sub limpio','sub'],super:['5:Súper onda','chord'],yoi:['5:Yoi yoi','bass',{fx:[HP(110)]}],lead:['5:Láser vocal','lead'],piano:['3:Cine','lead2',{fx:[RV(.35,.8)]}],pluck:['5:Pluck de tabla','arp'],pad:['5:Marea alta','pad'],sube:['5:Subida de tabla','fx']},
 bus:[['Batería',['kick','sn','cl','ch'],[['clp',{t:-4,g:2,k:.4,o:1}]]],['Acordes',['super','pad'],[DK_(.95,.6,'kick',4),DK_(.85,.6,'sn',4)]],['Melodías',['lead','pluck'],[DK_(.5,.5,'sn',4)]]],fx:{sub:[DK_(1,.5,'kick',4)],yoi:[DK_(1,.5,'sn',4)]},
@@ -242,7 +242,7 @@ p:(A=['Bb3 D4 F4 A4','C4 E4 G4 Bb4','D4 F4 A4 C5','A3 C4 E4 G4'],R=['Bb1','C2','
  R0:['Hats',{ch:D('x...x...x...x...'),cr:D(CR)}],
  R1:['Medio tiempo',{kick:D('x............... x.........x.....'),sn:D('........x.......'),cl:D('........x.......'),ch:D('..x...x...x...x.'),cr:D(CR)}],
  R2:['Medio tiempo 2',{kick:D('x.....x......... x.........x..... x.....x......... x.........x.....'),sn:D('........x.......','........x...x.xx'),cl:D('........x.......'),ch:D('x.x.x.x.x.x.x.x.'),cr:D('x...............................x...............................')}],
- RO:['Subida de batería',{kick:D(UPK),sn:UPS}],
+ RO:['Subida de batería',{kick:UK(),sn:UPS}],
  C1:['Sierras largas',{super:ac(A,'x.......x.......',.97),sub:ba(R,'x.......x.......',.97)}],
  C2:['Sierras y respuesta',{super:[...st(.75,b4(R,'x_______x_______ x_______........ x_______x_______ ................')),...st(.8,b3(R,'............ ............ ............ x_x_x_......'))],sub:[...b4(R,'x_______x_______ x_______........ x_______x_______ ................'),...b3(R,'............ ........x_x_ ............ x_x_x_..xxx.')],yoi:b3(R,'............ ........x_x_ ............ ........xxx.')}],
  P:['Piano',{piano:q('Bb2+D4:4 F4:4 A4:8 C3+E4:4 G4:4 C5:8 D3+F4:4 A4:4 D5:6 C5:2 A2+E4:4 A4:4 G4:8')}],P2:['Piano 2',{piano:q('Bb2+A4:6 F4:2 D5:8 C3+G4:6 E4:2 C5:8 D3+A4:6 F4:2 E5:4 D5:4 A2+C5:6 A4:2 E4:8')}],
@@ -250,7 +250,7 @@ p:(A=['Bb3 D4 F4 A4','C4 E4 G4 Bb4','D4 F4 A4 C5','A3 C4 E4 G4'],R=['Bb1','C2','
  L:['Himno',{lead:q('D5!:6 F5:2 A5:8 G5!:6 E5:2 C5:8 F5!:6 G5:2 A5:4 C6:4 G5!:6 E5:2 A4:8')}],L2:['Himno alto',{lead:q('A5!:3 F5:3 D5:2 A5:4 Bb5:4 G5!:3 E5:3 C5:2 G5:4 C6:4 A5!:3 F5:3 D5:2 E6:4 D6:4 C6!:6 A5:2 E5:4 G5:4')}],
  G:['Arpegio',{pluck:ar(A,'0.1.2.3.2.1.0.2.')}],GC:['Arpegio con corte',{pluck:cut(ar(A,'0.1.2.3.2.1.0.2.'))}],A:['Marea',{pad:ac(A,'x...............',1)}],AC:['Marea con corte',{pad:cut(ac(A,'x...............',1))}],S:['Subida',{sube:q('D3:56 .:8')}]}),
 a:{Batería:'. . R0 RO R1 R1 R2 R2 . R0 RO R2 R2 R2 R2 .',Sierras:'. . . . C1 C2 C1 C2 . . . C1 C2 C1 C2 .',Piano:'P P P2 PC . . . . P P2 . . . . . P',Himno:'. . . . L L L L2 . . . L L2 L L2 .',Arpegio:'. G G GC . . . . G G GC G . G . G',Marea:'A A A AC . . . . A A AC . . . . A',Efectos:'. . . S . . . . . . S . . . . .'},
-au:[['pad','LOG',[[0,8.5],[15.4,13],[32,9],[43.4,13]]],['pluck','LOG',[[4,8.5],[15.4,12.5],[36,9],[43.4,13]]]]},
+au:[['*','fx.lim.g',[[0,8],[11.9,8],[12,5.5],[15.9,5.5],[16,9],[31.9,9],[32,8],[39.9,8],[40,5.5],[43.9,5.5],[44,9]]],['pad','LOG',[[0,8.5],[15.4,13],[32,9],[43.4,13]]],['pluck','LOG',[[4,8.5],[15.4,12.5],[36,9],[43.4,13]]]]},
 /* ------------------------------------------------------------------ */
 {n:'Abismo',v:2,g:'Dubstep profundo',bpm:140,sw:.12,d:'Manda el sub: eco, espacio y wubs en tresillos',m:[['lim',{g:7.5,c:-1,r:.2,st:0}]],
 c:{kick:['4:Kick hondo','kick',{p:{f:49}}],sn:['4:Snare dubstep','snare',{p:{f:180,nd:.2,dr:.3},fx:[RV(.3,.7),DL(.12)]}],ch:['4:Hat dubstep','hat',{pan:-.15,p:{d:.035}}],sh:['4:Shaker','hat',{pan:.25}],rim:['4:Rim','perc',{pan:.35,fx:[DL(.45,3,.55),RV(.35,.7)]}],tom:['4:Lo-fi','perc',{pan:-.3,p:{f:88,d:.2},fx:[DL(.3,3,.5)]}],
@@ -267,7 +267,7 @@ p:(A=['G3 Bb3 D4 F4','G3 Bb3 D4 F4','Eb3 G3 Bb3 D4','F3 A3 C4 E4'],R=['G1','G1',
 a:{Batería:'. R0 R0 R0 R1 R1 R2 R2 . R0 R1 R2 R1 R2 R2 R0',Bajos:'. . . . W1 W1 W1 W2 . . W1 W2 W1 W2 W2 S1',Golpes:'. K K K K K K K K K K K K K K K',Niebla:'A A A A . . A A A A . . A A A A',Flauta:'. . F F . . . F2 F F2 . . F F2 . F',Lluvia:'D . D . . D . . D . . D . . D .'},
 au:[['stab','LOG',[[4,8.5],[16,11.5],[32,9],[52,12.5]]],['wub','LOG',[[16,7],[32,8],[40,7],[60,8.6]]]]},
 /* ------------------------------------------------------------------ */
-{n:'Madriguera',g:'Riddim',bpm:144,sw:0,d:'Bajos cuadrados, intro oscura y mucho bombeo',m:[['clp',{t:-4,g:7,k:.12,o:1}],['lim',{g:13,c:-1,r:.06,st:2}]],
+{n:'Madriguera',v:2,g:'Riddim',bpm:144,sw:0,d:'Bajos cuadrados, intro oscura y mucho bombeo',m:[['clp',{t:-4,g:7,k:.12,o:1}],['lim',{g:13,c:-1,r:.06,st:2}]],
 c:{kick:['4:Kick riddim','kick',{p:{f:51.9,d:.17}}],sn:['4:Snare trench','snare'],cl:['4:Clap trench','clap'],ch:['4:Hat riddim','hat'],ride:['4:Ride metálico','oh',{p:{d:.16},pan:.15}],lata:['4:Lata riddim','perc',{pan:-.25,fx:[RV(.15,.3)]}],cr:['4:Crash dubstep','oh'],
  sub:['2:Sub limpio','sub'],sq4:['5:Cuadrada 4','bass',{fx:[HP(100)]}],yoi:['5:Cuadrada yoi','bass',{fx:[HP(110)]}],bar:['5:Barrido viejo','bass',{fx:[HP(100)]}],met:['5:Metal viejo','bass',{fx:[HP(100)]}],toq:['5:Toque cuadrado','bass',{fx:[HP(100)]}],laser:['5:Láser que cae','lead2'],
  reese:['5:Reese ancho','pad',{fx:[HP(70),RV(.25,.7)]}],aire:['5:Sótano','pad'],aviso:['5:Alarma','lead2',{fx:[DL(.35),RV(.45,.9)]}],golpe:['5:Golpe grave','fx'],rev:['5:Reversa oscura','fx'],sube:['2:Despegue','fx']},
@@ -284,7 +284,7 @@ p:(E=['Eb1','Eb1','Eb1','Eb1'],G=['Eb1','Eb1','Gb1','F1'],A=['Eb3 Gb3 Bb3','Eb3 
  I3:['Intro armada',{kick:D3('x........... x.........x.'),sn:D3('......x.....'),ch:D3('x.xx.xx.xx.x'),cr:D(CR)}],
  V:['Aviso',{aviso:q('Eb4:6 D4:2 .:8 Eb4:6 Gb4:2 .:8 Eb4:6 D4:2 .:8 F4:6 D4:2 .:8')}],
  PRE:['Asoma el bajo',{yoi:b3(E,'x__......... ............ x__......... x__x__......')}],
- RO:['Subida de batería',{kick:D(UPK),sn:UPS,yoi:q('.:58 Eb2:5 .:1')}],
+ RO:['Subida de batería',{kick:UK(),sn:UPS,yoi:q('.:58 Eb2:5 .:1')}],
  RI:['Fondo con corte',{reese:cut(q('Eb1:32 Gb1:16 F1:16')),aire:cut(ac(A,'x...............',1))}],
  R1:['Ritmo',{kick:D3('x.........x. x........... x.........x. x....x......'),sn:D3('......x.....'),cl:D3('......x.....'),ch:D3('x.xx.xx.xx.x'),cr:D(CR)}],
  R2:['Ritmo con relleno',{kick:D3('x.........x. x........x.. x.........x. x..x........'),sn:D3('......x..... ......x..... ......x..... ......x..xxx'),cl:D3('......x.....'),ch:D3('x.xx.xx.xx.x'),ride:D3('x..x..x..x..'),lata:D3('...x....x..x'),cr:D(CR)}],
@@ -295,7 +295,7 @@ p:(E=['Eb1','Eb1','Eb1','Eb1'],G=['Eb1','Eb1','Gb1','F1'],A=['Eb3 Gb3 Bb3','Eb3 
  B4:['Bajo recto',{toq:b4(E,c),sq4:b4(E,cy),sub:[...b4(E,c),...b4(E,cy.replace('o','x'))]}],
  S:['Subida',{sube:q('Eb3:56 .:8'),rev:q('.:32 Eb3:24 .:8')}],Z:['Impacto',{golpe:q('Eb3:16 .:48')}]}),
 a:{Batería:'. . I2 I3 RO R1 R2 R1 R2 . I2 RO R3 R2 R3 R2 .',Bajos:'. . . PRE . B1 B1 B2 B3 . . . B4 B2 B4 B1 .',Atmósfera:'I1 I1 I1 I1 RI . . . . I1 I1 RI . . . . I1',Aviso:'. V V . . . . . . V V . . . . . V',Efectos:'Z . Z . S Z . Z . Z . S Z . Z . Z'},
-au:[['reese','LOG',[[0,7],[15.9,9.6],[19.4,12],[36,7.5],[47.4,12]]],['sq4','p.res',[[20,.6],[35.9,.75],[48,.65],[63.9,.82]]]]}
+au:[['*','fx.lim.g',[[0,12],[15.9,12],[16,9.5],[19.9,9.5],[20,13],[35.9,13],[36,12],[43.9,12],[44,9.5],[47.9,9.5],[48,13]]],['reese','LOG',[[0,7],[15.9,9.6],[19.4,12],[36,7.5],[47.4,12]]],['sq4','p.res',[[20,.6],[35.9,.75],[48,.65],[63.9,.82]]]]}
 ];
 /* volumen de cada canal, igualado por medición */
 const VOL={"Terraza":{"kick":0.681,"clap":0.387,"ch":0.28,"oh":0.241,"sh":0.208,"rim":0.555,"bajo":0.679,"piano":0.579,"pad":0.39,"lead":0.615,"sube":0.381,"Batería":0.877,"Música":0.877},"Medianoche":{"kick":0.679,"clap":0.508,"ch":0.525,"oh":0.634,"sh":0.243,"rim":0.604,"bajo":0.87,"ep":0.476,"pad":0.398,"piano":0.516,"pluck":0.639,"Batería":0.877,"Música":0.877},"Bodega":{"kick":0.575,"clap":0.371,"ch":0.226,"oh":0.237,"lata":0.191,"tom":0.225,"acid":0.555,"stab":1,"maq":0.365,"pad":0.396,"sube":0.384,"Retumbo":0.562,"Tops":0.877,"Synths":0.877},"Horizonte":{"kick":0.696,"clap":0.531,"ch":0.364,"oh":0.339,"sn":0.509,"bajo":0.72,"pluck":0.56,"gate":0.481,"super":0.421,"lead":0.602,"piano":0.414,"sube":0.386,"cae":0.506,"Batería":0.877,"Synths":0.877},"Doble filo":{"kick":0.558,"sn":0.44,"gh":0.535,"ch":0.251,"oh":0.481,"sh":0.186,"reese":0.549,"sub":0.654,"pad":0.417,"piano":0.425,"lead":0.487,"pluck":0.489,"sube":0.391,"Batería":0.877,"Bajos":0.877,"Música":0.877},"Grieta":{"kick":0.643,"sn":0.34,"cl":0.412,"ch":0.249,"oh":0.229,"sub":0.677,"garg":0.621,"wob":0.47,"metal":0.671,"tal":0.659,"pad":0.331,"caja":0.568,"lead":0.675,"sube":0.381,"laser":0.939,"Batería":0.877,"Bajos":0.877,"Ambiente":0.877},"Algodón":{"kick":0.587,"sn":0.359,"cl":0.268,"ch":0.253,"oh":0.223,"sub":0.667,"super":0.409,"acorde":0.428,"lead":0.649,"camp":0.431,"piano":0.47,"sube":0.383,"Batería":0.877,"Acordes":0.877,"Melodías":0.877},"Neón 88":{"kick":0.587,"sn":0.436,"ch":0.252,"oh":0.217,"tom":0.176,"bajo":0.97,"pad":0.315,"arp":0.693,"lead":0.47,"teclas":0.442,"Batería":0.877,"Synths":0.877},"Malecón":{"kick":0.775,"sn":0.549,"clap":0.417,"ch":0.449,"sh":0.204,"rim":0.521,"bajo":0.878,"mad":0.873,"fest":0.549,"pad":0.356,"silb":0.534,"sube":0.372,"Batería":0.877,"Música":0.877},"Martillo":{"kick":0.487,"clap":0.502,"sn":0.505,"oh":0.335,"ch":0.355,"bajo":0.84,"super":0.396,"lead":0.517,"piano":0.401,"pad":0.32,"sube":0.376,"cae":0.491,"Batería":0.877,"Synths":0.877},"Colmillo":{"kick":0.222,"sn":0.157,"cl":0.095,"ch":0.092,"cr":0.083,"sub":0.26,"yoi":0.181,"gru":0.189,"moto":0.174,"chi":0.15,"pad":0.132,"caja":0.323,"lead":0.231,"sube":0.14,"Batería":0.877,"Bajos":0.877,"Ambiente":0.877},"Engranaje":{"kick":0.198,"sn":0.159,"cl":0.1,"ch":0.089,"cr":0.071,"sub":0.232,"rid":0.171,"mar":0.129,"yoi":0.115,"pad":0.128,"camp":0.282,"sube":0.133,"Batería":0.877,"Bajos":0.877},"Avispero":{"kick":0.186,"sn":0.144,"cl":0.092,"ch":0.077,"cr":0.07,"sub":0.244,"mar":0.119,"moto":0.116,"chi":0.1,"alarma":0.199,"pad":0.119,"sube":0.128,"Batería":0.877,"Bajos":0.877},"Cielo roto":{"kick":0.32,"sn":0.177,"cl":0.129,"ch":0.138,"cr":0.107,"sub":0.322,"super":0.213,"yoi":0.3,"lead":0.289,"piano":0.225,"pluck":0.294,"pad":0.207,"sube":0.216,"Batería":0.877,"Acordes":0.877,"Melodías":0.877},"Abismo":{"kick":0.369,"sn":0.352,"ch":0.169,"sh":0.172,"rim":0.499,"tom":0.143,"sub":0.487,"wub":0.539,"stab":0.446,"pad":0.271,"flauta":0.377,"agua":0.278,"Batería":0.877,"Fondo":0.877},"Madriguera":{"kick":0.195,"sn":0.132,"cl":0.078,"ch":0.091,"ride":0.094,"lata":0.076,"cr":0.07,"sub":0.246,"sq4":0.163,"yoi":0.142,"bar":0.186,"met":0.138,"toq":0.212,"laser":0.134,"reese":0.185,"aire":0.164,"aviso":0.217,"golpe":0.173,"rev":0.171,"sube":0.131,"Batería":0.877,"Bajos":0.877,"Atmósfera":0.877}};
@@ -308,6 +308,6 @@ window.EJ={list:SONGS,vol:VOL,make(i,{mk,getP,pnm,cpy,PD,mfx,COL,pat,base0,uid,n
  for(const q of ch)for(const f of q.fx)if(f.k=='duk'&&f.p.s)f.p.s=ids[f.p.s];
  const P={},pats=[];for(const[k,[n,c]]of Object.entries(z.p())){const o={};for(const x in c){if(!ids[x])throw Error(z.n+': '+x);o[ids[x]]=c[x]}pats.push(P[k]=pat(n,4,o,pats.length))}
  const s=base0(z.n,ch,pats);s.bpm=z.bpm;s.swing=z.sw;s.mv=.96;s.ej=z.id;let l=0,end=0;for(const k in z.a){z.a[k].split(' ').forEach((w,i)=>{end=Math.max(end,i);if(w!='.'){if(!P[w])throw Error(z.n+': '+w);s.clips.push({id:uid(),l,b:i*4,p:P[w].id})}});l++}s.bars=(end+1)*4+4;s.fx=(z.m||[]).map(([k,p])=>mfx(k,p));s.auto=[];s.loop={on:0,a:0,b:4};
- wS(s,()=>{for(const[c,k,pts]of z.au){const q=T[c];let key=k;if(k.startsWith('fx.')){const[,f,p]=k.split('.');key='fx#'+q.fx.find(x=>x.k==f).id+'.p.'+p}const a={id:uid(),ch:q.id,k:key,on:1,pts:[]},pr=par(a);if(!pr)throw Error(z.n+' auto '+k);a.pts=pts.map(([b,v,r])=>({t:b*16,v:nk(pr,r?q.vol*v:v)}));s.auto.push(a)}});
+ wS(s,()=>{for(const[c,k,pts]of z.au){const q=c=='*'?s:T[c];let key=k;if(k.startsWith('fx.')){const[,f,p]=k.split('.');key='fx#'+q.fx.find(x=>x.k==f).id+'.p.'+p}const a={id:uid(),ch:c=='*'?'*':q.id,k:key,on:1,pts:[]},pr=par(a);if(!pr)throw Error(z.n+' auto '+k);a.pts=pts.map(([b,v,r])=>({t:b*16,v:nk(pr,r?q.vol*v:v)}));s.auto.push(a)}});
  for(const q of ch)delete q.role;return s}};
 }

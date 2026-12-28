@@ -111,7 +111,7 @@ EX int voices() { int n = evn; for (int i = 0; i < VN; i++) n += vs[i].k != 0; r
 EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < VN; k++) if ((vs[k].k == SMP || vs[k].k == CLP || vs[k].k == PNO) && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
 
 // ---------- efectos ----------
-enum { REV = 1, DLY, EQ_VIEJO, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP };
+enum { REV = 1, DLY, NIV, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP };
 const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 0;
 const int DL = 131072, RVN = 8192, LZ = 1024, LW = 64;
 EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK ? 96 * 4 : t == LIM || t == CPX ? (96 + LZ + 16) * 4 : t == OTT ? (96 + 96) * 4 : t == CLIP ? (96 + 192) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
@@ -388,6 +388,13 @@ static void fx(Fx &f, float *L, float *R) {
     case PEQ: peq(f.m, L, R); break;
     case TUNE: tune(f.m, L, R); break;
     case GEQ: geq(f.m, L, R); break;
+    case NIV: { // volumen (1 = 0 dB, al cubo), balance, ancho, graves en mono (Hz, 0 = no)
+      float v = p[0], g = v * v * v, b = cl(p[1], -1, 1), t0 = g * mn(1, 1 - b), t1 = g * mn(1, 1 + b), t2 = mx(p[2], 0), hz = f.p[3]; if (!s[7]) { s[7] = 1; s[0] = t0; s[1] = t1; s[2] = t2; }
+      // se mueve muestra a muestra, así una automatización no hace clics
+      float a = s[0], c = s[1], d = s[2], da = (t0 - a) / B, dc = (t1 - c) / B, dd = (t2 - d) / B; bool mb = hz > 1; Svf q; if (mb) q = svf(hz, .707f);
+      for (int i = 0; i < B; i++) { a += da; c += dc; d += dd; float M_ = (L[i] + R[i]) * .5f, S_ = (L[i] - R[i]) * .5f * d; if (mb) S_ = sv(q, S_, s[3], s[4], 2); L[i] = (M_ + S_) * a; R[i] = (M_ - S_) * c; }
+      s[0] = t0; s[1] = t1; s[2] = t2;
+    } break;
     case FIL: { int t = (int)f.p[0]; Svf q = svf(ex2(p[1]), db(p[2])); for (int i = 0; i < B; i++) { L[i] = sv(q, L[i], s[0], s[1], t); R[i] = sv(q, R[i], s[2], s[3], t); } } break;
     case CMP: comp(L, R, s, f.m, w, -4 - 32 * p[0], 1.5f + 8 * p[0], 30, .006f, .15f, p[1]); break;
     case DST: {
@@ -740,7 +747,7 @@ EX void process(double t0) {
     if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
   }
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
-  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && !M.fx[lf].on) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
+  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
   float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   vis = scopeCh == MASTER; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; }
   for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);

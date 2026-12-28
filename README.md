@@ -5,6 +5,7 @@ DAW para Android con Channel Rack, piano roll, Playlist, Mixer con efectos, duck
 - `assets/index.html`: interfaz y secuenciador, con el motor de audio ya compilado adentro.
 - `motor/motor.cpp`: motor de audio en C++ (voces, samples, efectos y mezcla). `motor/compilar.sh` lo compila e inserta en la app.
 - `assets/ejemplos.js`: 16 canciones de ejemplo originales, de house a dubstep y riddim.
+- `herramientas/analizar.py`: describe un track (tempo, drops, nivel por secciones, espectro). Usa librosa: `pip install librosa`, luego `python3 analizar.py track.mp3`.
 - `src/app/pulso/Main.java`: contenedor Android (micrófono, lista y escucha de audios del celular, guardar en Descargas).
 - `build.sh`: compila `Pulso.apk` en Ubuntu o Debian. Los requisitos están al inicio del archivo.
 
