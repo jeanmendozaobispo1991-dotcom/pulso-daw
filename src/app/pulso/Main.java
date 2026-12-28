@@ -26,6 +26,7 @@ public class Main extends Activity {
   ValueCallback<Uri[]> picker;
   Uri out;
   OutputStream os;
+  String mime = "audio/x-wav";
   MediaPlayer player;
   static final Uri AUDIO = Uri.parse("content://media/external/audio/media");
   static final String READ = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO" : "android.permission.READ_EXTERNAL_STORAGE";
@@ -78,8 +79,10 @@ public class Main extends Activity {
       @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
         if (picker != null) picker.onReceiveValue(null);
         picker = cb;
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/ogg", "application/x-flac"});
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        String[] ac = p.getAcceptTypes(); // sin filtro: archivo de proyecto
+        if (ac != null && ac.length > 0 && ac[0].startsWith("audio"))
+          i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/ogg", "application/x-flac"});
         try { startActivityForResult(i, 2); }
         catch (ActivityNotFoundException e) { picker = null; return false; }
         return true;
@@ -224,11 +227,13 @@ public class Main extends Activity {
         }
       } });
     }
-    @JavascriptInterface public boolean begin(String name) {
+    @JavascriptInterface public boolean begin(String name) { return beginAs(name, "audio/x-wav"); }
+    @JavascriptInterface public boolean beginAs(String name, String type) {
       try {
+        mime = type;
         ContentValues v = new ContentValues();
         v.put("_display_name", name);
-        v.put("mime_type", "audio/x-wav");
+        v.put("mime_type", type);
         v.put("relative_path", "Download/Pulso");
         v.put("is_pending", 1);
         out = getContentResolver().insert(Uri.parse("content://media/external/downloads"), v);
@@ -255,7 +260,7 @@ public class Main extends Activity {
     }
     @JavascriptInterface public void share() {
       if (out == null) return;
-      Intent i = new Intent(Intent.ACTION_SEND).setType("audio/x-wav").putExtra(Intent.EXTRA_STREAM, out)
+      Intent i = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, out)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
       i.setClipData(ClipData.newRawUri("", out));
       startActivity(Intent.createChooser(i, "Compartir"));
