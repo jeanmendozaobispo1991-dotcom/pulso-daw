@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.pulso" android:versionCode="49" android:versionName="3.40">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.pulso" android:versionCode="50" android:versionName="3.41">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -11,6 +11,9 @@
     <activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
       android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale|locale|layoutDirection">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+      <!-- los .pulso llegan sin tipo conocido (octet-stream): al tocarlos o compartirlos, Android ofrece Pulso -->
+      <intent-filter android:label="Abrir en Pulso" android:icon="@mipmap/icon"><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="application/octet-stream"/><data android:mimeType="application/x-pulso"/><data android:mimeType="application/gzip"/><data android:mimeType="application/x-gzip"/><data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/></intent-filter>
+      <intent-filter android:label="Abrir en Pulso" android:icon="@mipmap/icon"><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="application/octet-stream"/><data android:mimeType="application/x-pulso"/><data android:mimeType="application/gzip"/><data android:mimeType="application/x-gzip"/><data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/></intent-filter>
     </activity>
   </application>
 </manifest>

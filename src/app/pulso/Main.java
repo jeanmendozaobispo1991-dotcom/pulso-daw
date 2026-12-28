@@ -27,12 +27,26 @@ public class Main extends Activity {
   Uri out;
   OutputStream os;
   String mime = "audio/x-wav";
+  volatile Uri inn; // proyecto que llegó desde otra app
   MediaPlayer player;
   static final Uri AUDIO = Uri.parse("content://media/external/audio/media");
   static final String READ = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO" : "android.permission.READ_EXTERNAL_STORAGE";
 
+  Uri from(Intent i) {
+    if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
+    Uri u = Intent.ACTION_VIEW.equals(i.getAction()) ? i.getData() : Intent.ACTION_SEND.equals(i.getAction()) ? (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM) : null;
+    return u != null && "content".equals(u.getScheme()) ? u : null;
+  }
+
+  @Override protected void onNewIntent(Intent i) {
+    super.onNewIntent(i);
+    Uri u = from(i);
+    if (u != null) { inn = u; web.evaluateJavascript("window.prjGet&&prjGet()", null); }
+  }
+
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    if (b == null) inn = from(getIntent());
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     getWindow().setStatusBarColor(0xff262527);
     getWindow().setNavigationBarColor(0xff262527);
@@ -57,6 +71,10 @@ public class Main extends Activity {
               return new WebResourceResponse("application/octet-stream", null, getAssets().open("piano.bin"));
             if (q.get(0).equals("ejemplos.js"))
               return new WebResourceResponse("text/javascript", "utf-8", getAssets().open("ejemplos.js"));
+            if (q.get(0).equals("entrada")) {
+              Uri u = inn; inn = null;
+              if (u != null) return new WebResourceResponse("application/octet-stream", null, getContentResolver().openInputStream(u));
+            }
             if (q.get(0).equals("audios.json"))
               return new WebResourceResponse("application/json", "utf-8", new ByteArrayInputStream(audios().getBytes("UTF-8")));
             if (q.get(0).equals("audio") && q.size() == 2)
@@ -83,6 +101,9 @@ public class Main extends Activity {
         String[] ac = p.getAcceptTypes(); // sin filtro: archivo de proyecto
         if (ac != null && ac.length > 0 && ac[0].startsWith("audio"))
           i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/ogg", "application/x-flac"});
+        else // directo en Descargas, no en Recientes
+          i.setAction(Intent.ACTION_OPEN_DOCUMENT).putExtra("android.provider.extra.INITIAL_URI",
+              Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"));
         try { startActivityForResult(i, 2); }
         catch (ActivityNotFoundException e) { picker = null; return false; }
         return true;
@@ -200,6 +221,7 @@ public class Main extends Activity {
   }
 
   class Bridge {
+    @JavascriptInterface public boolean hasIn() { return inn != null; }
     @JavascriptInterface public void askAudio() {
       runOnUiThread(new Runnable() { @Override public void run() { requestPermissions(new String[]{READ}, 3); } });
     }
