@@ -656,13 +656,50 @@ static void pno(V &v, int o) {
 }
 // ---------- Golpe: batería sintetizada ----------
 // Calcula un golpe completo a 44.1 kHz y devuelve su largo. Las envolventes se multiplican paso a paso, sin exponenciales por muestra.
-const int GN = 132300; static float gA[GN], gB[GN], gP[16];
+const int GN = 132300; static float gA[GN], gB[GN], gP[24];
 EX float *golP() { return gP; }
 EX float *golL() { return gA; }
 EX float *golR() { return gB; }
 struct Ex { float v, k; Ex(float a, float t) : v(a), k(ex(-1 / (44100 * t))) {} float n() { float r = v; v *= k; if (v < 1e-12f) v = 0; return r; } };
 struct Fl { float a, b, c, k, x = 0, y = 0; int t; Fl(int t_, float f, float q) : t(t_) { f = mn(f, 20000) / 88200; float g = sn(f) / sn(f + .25f); k = 1 / q; a = 1 / (1 + g * (g + k)); b = g * a; c = g * b; } float n(float v) { float w = v - y, u = a * x + b * w, z = y + b * x + c * w; x = 2 * u - x + 1e-20f; y = 2 * z - y; return t == 0 ? z : t == 1 ? u * k : v - k * u - z; } };
-EX int golpe(int kind, int seed) { // 0 kick, 1 snare, 2 clap, 3 hat
+// Percusión: 8 resonancias (piel, madera o metal) + ruido en 8 bandas con caída propia, granos y sala corta. Llena gA y gB, devuelve muestras
+static int percu(float *p, float D, float dn) {
+  const float T = 1 / 44100.f; static float rv[2][8192];
+  static const float RT[3][8] = {{1, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f, 3.156f, 3.5f}, {1, 1.87f, 2.757f, 3.62f, 5.404f, 6.71f, 8.933f, 11.2f}, {1, 1.483f, 1.932f, 2.546f, 2.63f, 3.897f, 5.14f, 6.72f}};
+  static const float DR[8] = {-.35f, .4f, -.7f, .8f, -.55f, .62f, .9f, -.85f}; // lado de cada resonancia
+  float f = p[0], mt = p[1] * 2, d = p[2], bd = p[3], br = p[4], bl = p[5], nl = p[6], nt = p[7], nw = p[8], nd = p[9], nc = p[10], na = p[11], gs = p[13], rm = p[14], ck = p[16], w = p[17], nh = p[18]; int gr = (int)(p[12] + .5f), m0 = mt < 1 ? 0 : 1; float mx_ = mt - m0;
+  int n = (int)mn(GN, 44100 * (mx(d, nd * (1 + .8f * ab(nc))) * 4.2f + na + nh + gr * gs + .03f + rm * .35f)); for (int i = 0; i < n; i++) gA[i] = gB[i] = 0;
+  // cuerpo: osciladores que giran, con el tono cayendo al inicio
+  for (int k = 0; k < 8; k++) {
+    float q = RT[m0][k] + (RT[m0 + 1][k] - RT[m0][k]) * mx_, g = bl * ex2(-k * (2.4f - 2.2f * br)) * (k ? 1 : .9f), dk = d * .3f / (1 + k * (1.35f - 1.1f * br)), ph = 0, e = g, ke = ex(-T / mx(dk, .0008f)), b = bd, kb = ex(-T / .014f), fk = f * q; if (g < .002f || fk > 17000) continue;
+    float gl = 1 - w * .5f * mx(0, DR[k]) * (k > 0), gg = 1 - w * .5f * mx(0, -DR[k]) * (k > 0);
+    for (int i = 0; i < n && e > 2e-5f; i++) { ph += mn(fk * (b > .001f ? ex2(b) : 1), 19000) * T; if (ph > 1) ph -= 1; float y = sn(ph) * e; gA[i] += y * gl; gB[i] += y * gg; e *= ke; b *= kb; }
+  }
+  // ruido: cada banda con su nivel (campana alrededor de su tono) y su propia caída
+  for (int c = 0; c < 2 && nl > 0; c++) {
+    if (c && w < .01f) break;
+    for (int k = 0; k < 8; k++) {
+      float fc = 260 * ex2(k * .82f), o = lg2(fc / nt) / nw, g = nl * ex2(-o * o * 2.2f) * .9f, dk = nd * .3f * ex2(-nc * (k - 3.5f) * .55f), ke = ex(-T / mx(dk, .0006f)), kf = ex(-T / mx(dk * .16f, .0004f)); if (g < .003f) continue;
+      int hl = 0, nhi = (int)(nh * 44100); Fl b1(1, fc, 1.5f), b2(1, fc * 1.18f, 1.5f); float e = 0, ef = 0, at = 0, ka = 1 - ex(-T / mx(na * .4f, .00008f)); int j = 0;
+      u32 sv = rs; rs = sv + (c ? 7919 * (k + 1) : 0) + k * 104729;
+      for (int i = 0; i < n; i++) {
+        if (j < gr && i >= (int)(j * gs * 44100)) { float a = j == gr - 1 ? 1 : .62f + .12f * j; e = mx(e, a * .55f); ef = a * .75f; at = j ? at * .4f : 0; j++; hl = i + nhi; }
+        float v = rnd(), y = b2.n(b1.n(v)) * (e + ef) * at * g * 1.6f; at += (1 - at) * ka; if (j < gr) e *= mn(ke, ex(-T / mx(gs * .5f, .001f))); else if (i >= hl) e *= ke; ef *= kf; (c ? gB : gA)[i] += y;
+      if (j == gr && e + ef < 2e-5f) break;
+      } rs = sv;
+    }
+  }
+  if (w < .01f) for (int i = 0; i < n; i++) if (nl > 0) gB[i] = gA[i];
+  if (ck > 0) { float e = ck * 1.4f, l = 0; for (int i = 0; i < 300; i++) { float v = rnd(), h = v - l; l = v; e *= .972f; gA[i] += h * e; gB[i] += h * e; } }
+  for (int i = 0; i < n; i++) { gA[i] = th(gA[i] * D) * dn; gB[i] = th(gB[i] * D) * dn; }
+  // sala: reflejos cortos y cola breve
+  if (rm > 0) {
+    static const int TP[6] = {367, 593, 911, 1289, 1723, 2111}; __builtin_memset(rv, 0, sizeof rv); float lp0 = 0, lp1 = 0, fb = .42f + .3f * rm;
+    for (int i = 0; i < n; i++) { float a = 0, b = 0; for (int k = 0; k < 6; k++) { float x = rv[k & 1][(i - TP[k]) & 8191], z = rv[(k + 1) & 1][(i - TP[k] - 97) & 8191]; a += k & 2 ? -x : x; b += k & 1 ? -z : z; } a *= .41f; b *= .41f; lp0 += (a - lp0) * .55f; lp1 += (b - lp1) * .55f; rv[0][i & 8191] = gA[i] + lp1 * fb; rv[1][i & 8191] = gB[i] + lp0 * fb; gA[i] += lp0 * rm * .8f; gB[i] += lp1 * rm * .8f; }
+  }
+  return n;
+}
+EX int golpe(int kind, int seed) { // 0 kick, 1 snare, 2 clap, 3 hat, 4 percusión
   float *p = gP; u32 old = rs; rs = seed * 2654435761u + 99; const float T = 1 / 44100.f; float dr = p[7], D = 1 + dr * dr * 14, dn = 1 / th(D); int n; bool st = false;
   auto sat = [&](float x) { return th(x * D) * dn; };
   if (kind == 0) { // tono, golpe, caída, largo, click, brillo, cuerpo, saturación, sostén, largo del click
@@ -681,6 +718,7 @@ EX int golpe(int kind, int seed) { // 0 kick, 1 snare, 2 clap, 3 hat
       for (int i = 0; i < n; i++) { while (k + 1 < N && i - off >= (int)(at[k + 1] * 44100)) { k++; z = Ex(lv[k], k == N - 1 ? .009f : .0042f); if (k == N - 1) { t1.v = .55f; t2.v = 1; } } e = z.n(); if (k == N - 1) e += t1.n() * (1 - t2.n()); float w = rnd(); o[i] = sat(c.n(a.n(w) * 1.5f + b.n(w) * .35f + w * .1f) * e * 1.6f); }
     }
     if (st) for (int i = 0; i < n; i++) gB[i] = gA[i] * (1 - p[6]) + gB[i] * p[6];
+  } else if (kind == 4) { D = 1 + p[15] * p[15] * 14; dn = 1 / th(D); n = percu(p, D, dn); st = true;
   } else { // tono, metal, largo, filtro, brillo, ataque, ancho
     st = p[6] > .01f; n = (int)mn(GN, 44100 * (p[2] * 3.4f + .02f)); static const float F[6] = {205.3f, 304.4f, 369.6f, 522.7f, 540, 800}; float ph[6], d[6]; for (int j = 0; j < 6; j++) { ph[j] = j * .137f; d[j] = F[j] * p[0] * 1.35f * T; }
     Fl a0(2, p[3], .8f), b0(2, p[3] * .9f, .7f), c0(1, mn(15000, p[3] * 1.45f), 1.6f), a1 = a0, b1 = b0, c1 = c0; float td = p[2] * .42f; Ex e1(.85f, td), e2(.15f, td * .2f), e3(p[5] * 1.2f, .0018f);
