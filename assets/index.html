@@ -683,7 +683,7 @@ function start(o={}){on();if(!eng.nd)return eng.ready.then(()=>eng.nd&&start(o))
  if(o.count){for(let i=0;i<4;i++)eng.click(t+i*sps()*4,i==0);t+=barS()}
  eng.aut=!pt;eng.ov.clear();eng.arm();eng.run=1;play={pat:pt,next:pt?0:seek*16,time:t,t0:t,q:[],fresh:1,rec:o.rec};tick();if(play)play.iv=setInterval(tick,25);ui()}
 function tick(){const x=eng.x;if(!play)return;if(play.time<x.currentTime-.3)play.time=x.currentTime+.05;
- while(play&&play.time<x.currentTime+.26){const L=S.loop;
+ while(play&&play.time<x.currentTime+(play.pat||play.rec||aRec?.26:.5)){const L=S.loop;/* en la canción se agenda medio segundo por delante: si la pantalla se demora, no se traba */
   if(play.pat)play.next%=P().len*16;
   else if(!play.rec){if(L.on&&play.next==L.b*16){play.next=L.a*16;play.fresh=1;eng.hush(play.time,1)}
    else if(play.next>=songEnd()*16&&!(L.on&&play.next<L.b*16)){if(x.currentTime>play.time+.05){stop();seek=0;ui()}return}}
