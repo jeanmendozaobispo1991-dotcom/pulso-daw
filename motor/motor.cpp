@@ -3,7 +3,7 @@
 typedef unsigned int u32;
 #define EX extern "C" __attribute__((visibility("default")))
 #define IN static inline __attribute__((always_inline))
-const int B = 128, VN = 64, CN = 64, MASTER = 63, FN = 8, EN = 1024, TN = 2048, MIP = 11;
+const int B = 128, VN = 64, CN = 64, MASTER = 63, FN = 12, EN = 1024, TN = 2048, MIP = 11;
 const float PI = 3.14159265f;
 static float SR = 44100, ISR = 1 / 44100.f, SPS = .14f;
 static double now0 = 0;
@@ -665,11 +665,11 @@ struct Fl { float a, b, c, k, x = 0, y = 0; int t; Fl(int t_, float f, float q) 
 EX int golpe(int kind, int seed) { // 0 kick, 1 snare, 2 clap, 3 hat
   float *p = gP; u32 old = rs; rs = seed * 2654435761u + 99; const float T = 1 / 44100.f; float dr = p[7], D = 1 + dr * dr * 14, dn = 1 / th(D); int n; bool st = false;
   auto sat = [&](float x) { return th(x * D) * dn; };
-  if (kind == 0) { // tono, golpe, caída, largo, click, brillo, cuerpo
-    n = (int)mn(GN, 44100 * (p[3] * 3.2f + .12f)); Fl e1(1, p[5], .9f), e2(2, p[5] * .6f, .7f); Ex pa(p[1] * .72f, p[2]), pb(p[1] * .28f, p[2] * .16f), am(1, p[3] * .5f), c1(2.2f, .0028f), c2(.8f, .0009f); float ph = 0, hm = p[6], g = 1 + hm * 5; int h = (int)(mn(.03f, p[3] * .12f) * 44100);
+  if (kind == 0) { // tono, golpe, caída, largo, click, brillo, cuerpo, saturación, sostén, largo del click
+    float ho = p[8], ck = p[9]; n = (int)mn(GN, 44100 * (p[3] * 3.2f + .12f + ho)); int cn = ck > 0 ? (int)mn(n, 44100 * mx(.03f, ck * 5)) : 1323; Ex c3(ck > 0 ? .3f : 0, mx(ck, .001f)); Fl e1(1, p[5], .9f), e2(2, p[5] * .6f, .7f); Ex pa(p[1] * .72f, p[2]), pb(p[1] * .28f, p[2] * .16f), am(1, p[3] * .5f), c1(2.2f, .0028f), c2(.8f, .0009f); float ph = 0, hm = p[6], g = 1 + hm * 5; int h = (int)((ho > 0 ? ho : mn(.03f, p[3] * .12f)) * 44100);
     for (int i = 0; i < n; i++) {
       ph += mn(p[0] * ex2(pa.n() + pb.n()), 9000) * T; if (ph > 1) ph -= 1; float a = i < h ? 1 : am.n(), y = sn(ph); if (hm > 0) y = y * (1 - hm * .4f) + th(y * g + hm * .25f) * hm * .55f; y = sat(y * a * mn(1, i * T / .0006f + .15f));
-      if (i < 1323) { float c = rnd(); y += (e1.n(c) * c1.n() + e2.n(c) * c2.n()) * p[4]; } gA[i] = y;
+      if (i < cn) { float c = rnd(), z = c3.n(); y += (e1.n(c) * (c1.n() + z) + e2.n(c) * (c2.n() + z)) * p[4]; } gA[i] = y;
     }
   } else if (kind == 1) { // tono, cuerpo, largo, bordona, cola, brillo, chasquido
     n = (int)mn(GN, 44100 * (mx(p[2], p[4]) * 3.2f + .05f)); Fl h(2, mx(300, p[5] * .28f), .7f), b(1, p[5], .75f), c1(2, p[5] * .7f, .8f); float a = 0, c = 0, tb = p[2] * .45f, tn = p[4] * .42f; Ex v(.55f, .012f), ea(1, tb), eb(.55f, tb * .62f), n1(.8f, tn), n2(.35f, tn * .22f), sp(p[6] * 1.3f, .0022f);

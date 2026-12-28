@@ -56,5 +56,6 @@ def juicio(R,Q):# R mía, Q referencia
 if __name__=='__main__':
     # uso: oido.py mio.wav seg_drop referencia.wav seg_drop bpm
     a,ta,b,tb,bpm=sys.argv[1:];L=lambda f:sf.read(f)[0];q=60/float(bpm)
+    from forma import compas;tb=compas(L(b),float(tb),8,4*q) # inicio exacto: 40 ms de error esconden el ataque
     o,cr,su=juicio(drop(L(a),float(ta),8,q),drop(L(b),float(tb),3,q))
     print('100 = se siente igual que la referencia');[print(f'{k:26}{v:6}') for k,v in o.items()];print(f'cresta del kick {cr:.1f} dB, suciedad {su:.0f} dB')

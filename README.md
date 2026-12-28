@@ -7,6 +7,7 @@ DAW para Android con Channel Rack, piano roll, Playlist, Mixer con efectos, duck
 - `assets/ejemplos.js`: 16 canciones de ejemplo originales, de house a dubstep y riddim.
 - `herramientas/analizar.py`: describe un track (tempo, drops, nivel por secciones, espectro). Usa librosa: `pip install librosa`, luego `python3 analizar.py track.mp3`.
 - `herramientas/oido.py`: modelo de percepción (curvas isofónicas ISO 226, enmascaramiento y sonios). Compara un drop con el de una referencia.
+- `herramientas/forma.py`: forma de cada golpe con ventana de 2 ms (ataque, largo del cuerpo, hueco antes del sub) y su espectro por tercios de octava. Encuentra solo el inicio exacto de la referencia.
 - `src/app/pulso/Main.java`: contenedor Android (micrófono, lista y escucha de audios del celular, guardar en Descargas).
 - `build.sh`: compila `Pulso.apk` en Ubuntu o Debian. Los requisitos están al inicio del archivo.
 
