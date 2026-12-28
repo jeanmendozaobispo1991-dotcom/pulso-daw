@@ -246,7 +246,7 @@ static void comp(float *L, float *R, float *s, float *m, u32 &w, float thr, floa
   }
 }
 // ---------- dinámica ----------
-const float OTT_L = 10, OTT_M = 10, OTT_H = 11; // ganancia que devuelve cada banda del multibanda
+const float OTT_I = 5.2f, OTT_L = 10.3f + 5, OTT_M = 5.7f + 6.5f, OTT_H = 10.3f + 4; // multibanda: empuje de entrada y ganancia de salida por banda, en dB
 // historial para la pantalla: entrada, salida y ganancia cada 4 bloques; y nivel y ganancia por banda
 static float hs[32 * 3], bd[6], hI = 0, hO = 0, hG = 1; static int hW = 0, hC = 0;
 EX float *histP() { return hs; } EX int histW() { return hW; } EX float *bandP() { return bd; }
@@ -329,8 +329,8 @@ static void fx(Fx &f, float *L, float *R) {
       s[1] = g; if (ab(s[0]) < 1e-6f) s[0] = 0; float q = limit(L, R, Z, w, 1, 1, P[6] >= 5.99f ? 1e6f : db(P[6]), .08f, 1); w += B; if (vis) hist(in, peak2(L, R, B), lo * q); break;
     }
     case OTT: { // fuerza, tiempo, entrada, salida, subir, bajar, graves, medios, agudos
-      float *P = f.m, *Z = P + 96, *E = Z + 40, *G = Z + 44; static const float TH[3] = {-34, -31, -36}, TL[3] = {-41, -42, -41}, AT[3] = {.048f, .022f, .0135f}, RE[3] = {.28f, .28f, .13f}, BG[3] = {OTT_L, OTT_M, OTT_H}, RD[3] = {.985f, .985f, 1};
-      if (!s[7]) { s[7] = 1; for (int b = 0; b < 3; b++) { E[b] = -90; G[b] = 1; } s[0] = 1; s[1] = 1; }
+      float *P = f.m, *Z = P + 96, *E = Z + 40, *G = Z + 44, *W = Z + 48, *U = Z + 52; static const float TH[3] = {-33.8f, -30.3f, -35.5f}, TL[3] = {-40.8f, -41.8f, -40.8f}, AT[3] = {.048f, .022f, .0135f}, RM[3] = {.02f, .008f, .004f}, RE[3] = {.28f, .28f, .13f}, BG[3] = {OTT_L, OTT_M, OTT_H}, RD[3] = {.985f, .985f, 1};
+      if (!s[7]) { s[7] = 1; for (int b = 0; b < 3; b++) { E[b] = -90; G[b] = 1; W[b] = U[b] = 0; } s[0] = 1; s[1] = 1; }
       float c1[3], c2[3]; const float kq = 1.41421356f; auto co = [&](float hz, float *c) { float w0 = hz * ISR * .5f, t = sn(w0) / sn(w0 + .25f); c[0] = 1 / (1 + t * (t + kq)); c[1] = t * c[0]; c[2] = t * c[1]; }; co(90, c1); co(2500, c2);
       auto sv = [&](float in, float *q, const float *c, float *x) { float w = in - q[1], u = c[0] * q[0] + c[1] * w, lo = q[1] + c[1] * q[0] + c[2] * w; q[0] = 2 * u - q[0] + 1e-20f; q[1] = 2 * lo - q[1]; x[0] = lo; x[1] = in - kq * u - lo; };
       float D = P[0], gi = db(P[2]), go = db(P[3]), tm = mx(P[1], .05f), in = vis ? peak2(L, R, B) : 0;
@@ -341,10 +341,13 @@ static void fx(Fx &f, float *L, float *R) {
           sv(l, z + 6, c2, x); l = 2 * (x[0] + x[1]) - l; /* paso todo: iguala la fase con las otras dos bandas */ y[0][c][j] = l; sv(h, z + 8, c2, x); h = x[1]; sv(x[0], z + 10, c2, x); y[1][c][j] = x[0]; sv(h, z + 12, c2, x); y[2][c][j] = x[1]; } }
         for (int j = 0; j < 16; j++) L[o + j] = R[o + j] = 0;
         for (int b = 0; b < 3; b++) {
-          float v = peak2(y[b][0], y[b][1], 16), d = v > 1e-5f ? lg2(v) * 6.0206f : -100, k = 1 - ex(-16 * ISR / ((d > E[b] ? AT[b] : RE[b]) * tm)); E[b] += (d - E[b]) * k;
-          float e = E[b], q = 0; if (e > TH[b]) q -= (e - TH[b]) * RD[b] * P[5]; if (e < TL[b]) q += mn((TL[b] - e) * .76f, 30) * P[4] * cl((e + 84) * .06f, 0, 1);
-          float g1 = db(D * (q + BG[b]) + P[6 + b]) * go, h = (g1 - G[b]) / 16, g = G[b]; for (int j = 0; j < 16; j++) { g += h; L[o + j] += y[b][0][j] * g; R[o + j] += y[b][1][j] * g; } G[b] = g1;
-          if (vis) { bd[b] = e; bd[3 + b] = D * q; }
+          // nivel medio de la banda, ya empujada. La subida de lo suave se suelta rápido cuando llega un golpe, para que no salte
+          float v = 0; for (int j = 0; j < 16; j++) v += y[b][0][j] * y[b][0][j] + y[b][1][j] * y[b][1][j]; W[b] += (v * .03125f - W[b]) * (1 - ex(-16 * ISR / RM[b])) + 1e-20f;
+          float d = W[b] > 1e-10f ? lg2(W[b]) * 3.0103f + OTT_I : -95, k = 1 - ex(-16 * ISR / ((d > E[b] ? AT[b] : RE[b]) * tm)); E[b] += (d - E[b]) * k;
+          auto kn = [](float x) { return x <= -3 ? 0.f : x >= 3 ? x : (x + 3) * (x + 3) * (1 / 12.f); };
+          float e = E[b], q = -kn(e - TH[b]) * RD[b] * P[5], ut = mn(kn(TL[b] - e) * .76f, 30) * cl((e + 80) * .08f, 0, 1), ud = mn(kn(TL[b] - d) * .76f, 30); if (ud < ut && ud < U[b]) ut = ud; U[b] += (ut - U[b]) * (ut < U[b] ? 1 - ex(-16 * ISR / .004f) : k); q += U[b] * P[4];
+          float g1 = db(D * (q + OTT_I + BG[b]) + P[6 + b]) * go, h = (g1 - G[b]) / 16, g = G[b]; for (int j = 0; j < 16; j++) { g += h; L[o + j] += y[b][0][j] * g; R[o + j] += y[b][1][j] * g; } G[b] = g1;
+          if (vis) { bd[b] = e - OTT_I; bd[3 + b] = D * (q + OTT_I + BG[b]) + P[6 + b]; }
         }
       }
       if (vis) hist(in, peak2(L, R, B), 1); break;
