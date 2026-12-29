@@ -579,9 +579,10 @@ static void mar(V &v, int o) {
   if ((v.rel && v.e < 2e-5f) || v.kg < 1e-4f || (v.st && Q[MS1] < .002f && v.e < 2e-5f)) v.k = 0;
 }
 static void start(const Ev &e) {
-  if (e.k == 9) { for (V &v : vs) if (v.k == CLP && v.t < e.t - .05) { v.bye = 1; v.tv = .012f; } return; }
+  if (e.k == 9) { for (V &v : vs) if (v.k == CLP && v.u[1] < 16 && v.t < e.t - .05) { v.bye = 1; v.tv = .012f; } return; }
   if (e.fl == 1 || e.fl == 2) for (V &v : vs) if (v.k == SMP && v.hat) { v.bye = 1; v.tv = .008f; }
   if (e.k != CLP && e.k != CLK && e.t > C[e.ch].trg + 1e-3) { C[e.ch].trg0 = C[e.ch].trg; C[e.ch].trg = e.t; }
+  if (e.k == CLP && e.fl == 16) for (V &v : vs) if (v.k == CLP && v.ch == e.ch && v.u[1] >= 16) { v.bye = 1; v.tv = .004f; } // slicer: un corte apaga al anterior
   V &v = *take(); Ch *c = &C[e.ch]; for (u32 i = 0; i < sizeof(V) / 4; i++) ((int *)&v)[i] = 0;
   v.k = e.k; v.ch = e.ch; v.id = e.id; v.t = e.t < now0 ? now0 : e.t; v.n = e.n; v.v = e.v; v.kg = 1; v.age = ++ages; v.sl = e.sl; v.tr = e.d < 0 ? 1e18 : v.t + e.d;
   if (v.k == PRI) { priStart(v, *c, e.n); return; } if (v.k == MAR) { marStart(v, *c, e.n); return; }
@@ -594,6 +595,7 @@ static void start(const Ev &e) {
     Slot &s = SL[e.sl]; if (!s.d) { v.k = 0; return; }
     v.inc = s.sr * ISR * ex2(e.n / 12); v.pos = e.o * s.sr; v.end = e.k == CLP && e.d > 0 ? mn(s.n, (float)(v.pos + e.d * s.sr)) : s.n; v.hat = e.fl == 2; v.amp = s.ch > 1 ? 1 : .7071f; bool h = e.k == SMP && e.fl < 4;
     v.fi = e.k == CLP ? e.fl == 8 && e.o == 0 ? .0003f : .004f : h ? .0002f : .0015f; v.fo = h ? 0 : .004f;
+    if (e.k == CLP) v.u[1] = e.fl;
     if (v.pos >= v.end) v.k = 0;
     if (e.k == PNO) { v.fi = mx(.0008f, c->Q[3]); v.fo = .01f; v.u[0] = e.fl; for (V &o : vs) if (&o != &v && o.k == PNO && o.ch == v.ch && o.u[0] == e.fl && !o.bye) { o.bye = 1; o.tv = .06f; } } // repetir una tecla apaga la anterior
   }

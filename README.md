@@ -1,6 +1,6 @@
 # Pulso
 
-DAW para Android con Channel Rack, piano roll, Playlist, Mixer con efectos, ducking, grupos y ruteo libre, sintetizadores (Clásico, Prisma, Golpe para batería, con motor de Percusión) y piano. Cada sonido tiene su canal de mezcla automático. Graba voz, importa audio y exporta a WAV.
+DAW para Android con Channel Rack, piano roll, Playlist, Mixer con efectos, ducking, grupos y ruteo libre, sintetizadores (Clásico, Prisma, Golpe para batería, con motor de Percusión), Slicer para cortar voces y loops y piano. Cada sonido tiene su canal de mezcla automático. Graba voz, importa audio y exporta a WAV.
 
 - `assets/index.html`: interfaz y secuenciador, con el motor de audio ya compilado adentro.
 - `motor/motor.cpp`: motor de audio en C++ (voces, samples, efectos y mezcla). `motor/compilar.sh` lo compila e inserta en la app.
