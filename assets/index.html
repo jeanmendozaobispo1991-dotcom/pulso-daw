@@ -601,7 +601,7 @@ async function putAudio(b){const id=uid(),ch=[];for(let i=0;i<Math.min(2,b.numbe
 
 async function loadAudio(){for(const c of[...S.clips,...S.ch])if(c.a&&!aud.has(c.a)){const o=await io('a','readonly',s=>s.get(c.a));if(!o)continue;
  const b=new AudioBuffer({length:o.ch[0].length,numberOfChannels:o.ch.length,sampleRate:o.sr});o.ch.forEach((q,i)=>{const f=b.getChannelData(i);for(let k=0;k<q.length;k++)f[k]=q[k]/32767});aud.set(c.a,b)}}
-async function open(s){stop();if(svT)await flush();S=mig(s);U.length=R.length=0;cur=S.ch[0].id;page=seek=roll=0;sel=null;FZ.clear();await loadAudio();await fzl();eng&&eng.sync();save();draw()}
+async function open(s){stop();if(svT)await flush();S=mig(s);U.length=R.length=0;cur=S.ch[0].id;page=seek=roll=0;sel=null;POS.clear();POS.x=0;$$('[data-k_]').forEach(e=>delete e.dataset.k_);FZ.clear();await loadAudio();await fzl();eng&&eng.sync();save();draw()}
 
 /* ---------- sonido ---------- */
 const kits={};
@@ -887,9 +887,10 @@ for(const v of['pointerup','pointercancel'])document.addEventListener(v,e=>{if(g
 const fmt=(v,f)=>f=='mt'?(v<.17?'Piel':v<.34?'Piel dura':v<.67?'Madera':v<.84?'Lata':'Metal'):f=='VL'?v<.02?'Silencio':(v>1?'+':'')+(60*Math.log10(v)).toFixed(1)+' dB':f=='LT'?v>=14?'Todo':fmt(v,'L'):f=='Q'?v.toFixed(2):f=='dB'?(v>0?'+':'')+v.toFixed(1)+' dB':f=='oct'?(v>0?'+':'')+v.toFixed(1)+' oct':f=='st'?(v>0?'+':'')+v+' st':f=='R'?v>29.9?'∞ : 1':v.toFixed(1)+' : 1':f=='CE'?v>5.95?'Sin límite':fmt(v,'dB'):f=='s'&&v<1?(v<.01?+(v*1000).toFixed(1):Math.round(v*1000))+' ms':f=='Hz'&&v>=1000?(v/1000).toFixed(1)+' kHz':f=='L'&&v>=10?(2**v/1000).toFixed(1)+' kHz':f=='%'?Math.round(v*100)+' %':f=='p'?(Math.abs(v)<.03?'Centro':Math.round(Math.abs(v)*100)+(v<0?' izq.':' der.')):f=='L'?Math.round(2**v)+' Hz':f?(+v).toFixed(f=='s'?2:0)+' '+f:v;
 
 function ui(){$('#play').innerHTML=ic(play?'square':'play','fl');$('#rec').className=recA||arm||aRec?'on':'';$('#bpm').textContent=S.bpm;$('#pos small').textContent=recA?'Grabando voz':aRec?'Grabando auto':arm?'Grabando notas':mode=='pat'?P().name:'Canción';$$('#tabs button').forEach(b=>b.className=b.dataset.v==tab?'on':'')}
-const KEEP={rk:'#rk',arr:'#arr',mx:'#mx',sy:'#sy'};
-function draw(){PC.clear();S.bars=Math.ceil(S.bars);const m=$('#main'),old=Object.values(KEEP).map(q=>{const e=$(q);return e&&[q,e.scrollLeft,e.scrollTop]}),e=$('#ed'),ek=e&&[e.dataset.w,e.scrollTop,e.scrollLeft];m.style.setProperty('--c',T().color);
- m.innerHTML=tab=='song'?(autoM?autoV():song()):tab=='mix'?mix():roll==2?synV():roll?rollV():rack();for(const o of old)if(o){const e=$(o[0]);if(e){e.scrollLeft=o[1];e.scrollTop=o[2]}}
+/* posición de cada pantalla: se anota al redibujar, sin escuchar el desplazamiento */
+const KEEP={rk:'#rk',arr:'#arr',mx:'#mx',sy:'#sy',ed:'#ed'},POS=new Map(),pkey=q=>q=='arr'?'arr'+(autoM?1:0):q=='sy'?'sy'+cur:q=='ed'?'ed'+cur+'|'+P().id:q;
+function draw(){PC.clear();S.bars=Math.ceil(S.bars);const m=$('#main'),e=$('#ed'),ek=e&&[e.dataset.w,e.scrollTop,e.scrollLeft];for(const q in KEEP){const e=$(KEEP[q]);if(e&&e.dataset.k_){POS.set(e.dataset.k_,[e.scrollLeft,e.scrollTop]);if(q=='arr')POS.x=e.scrollLeft}}m.style.setProperty('--c',T().color);
+ m.innerHTML=tab=='song'?(autoM?autoV():song()):tab=='mix'?mix():roll==2?synV():roll?rollV():rack();for(const q in KEEP){const e=$(KEEP[q]);if(!e)continue;const k=e.dataset.k_=pkey(q),o=POS.get(k);if(q!='ed'&&(o||q=='arr')){e.scrollLeft=q=='arr'?POS.x||0:o[0];e.scrollTop=o?o[1]:0}}
  if(tab=='song'){wave();if(autoM)bindAuto()}else if(tab=='mix')faders();else if(roll==2){bindKb(T());bindSc()}else if(roll)bindRoll(ek);else bindRack();amark();ui();bdraw()}
 /* dibujo de un patrón */
 function mini(ns,w,s0=0){if(!ns.length)return'';const a=ns.map(n=>n.y),lo=Math.min(...a),h=Math.max(3,Math.max(...a)-lo+1);return`<svg viewBox="${s0} 0 ${w} 40" preserveAspectRatio="none">${ns.map(n=>`<rect x="${n.s+.05}" y="${38-(n.y-lo+1)/h*36}" width="${n.l-.15}" height="${Math.min(5,30/h+1)}"/>`).join('')}</svg>`}
@@ -988,7 +989,7 @@ function hit(q,n,vel){on();let st=null;if(arm&&play&&play.pat){const u=roll?ru()
  let note=null;if(st!==null&&!NT(q).some(k=>k.n==n&&k.s==st)){push();note=N(st,1,n,vel);NT(q).push(note);born.set(note,eng.x.currentTime)}
  return{off:eng.hit(q,n,eng.x.currentTime,vel),note,t0:eng.x.currentTime}}
 const rel=h=>{if(h){if(h.off)h.off(eng.x.currentTime);if(h.note){if(h.off&&roll)h.note.l=clamp(Math.round((eng.x.currentTime-h.t0)/sps()),1,P().len*16-h.note.s);save();dirty=1}}if(dirty&&!live.size){dirty=0;draw()}};
-function bindRoll(ek){const ed=$('#ed'),t=T();if(ek)ed.scrollLeft=ek[2];else ed.scrollLeft=page*PS*RW;if(ek&&ek[0]==ed.dataset.w)ed.scrollTop=ek[1];else{const ns=NT(t).map(n=>n.n),c=ns.length?ns.reduce((a,b)=>a+b)/ns.length:base(t)+4;ed.scrollTop=(95-c)*NRH-ed.clientHeight/2}
+function bindRoll(ek){const ed=$('#ed'),t=T(),o=POS.get(ed.dataset.k_);if(!ek&&o&&!page)ek=[ed.dataset.w,o[1],o[0]];if(ek)ed.scrollLeft=ek[2];else ed.scrollLeft=page*PS*RW;if(ek&&ek[0]==ed.dataset.w)ed.scrollTop=ek[1];else{const ns=NT(t).map(n=>n.n),c=ns.length?ns.reduce((a,b)=>a+b)/ns.length:base(t)+4;ed.scrollTop=(95-c)*NRH-ed.clientHeight/2}
  const g=$('#gr');let d=null;const at=e=>{const b=g.getBoundingClientRect();return[(e.clientX-b.left)/RW,95-Math.floor((e.clientY-b.top)/NRH)]};let ho=0;
   g.style.touchAction=zone?'none':'';const els=()=>[...g.querySelectorAll('.n')].map(x=>[x,NT(t)[+x.dataset.i]]);
   g.onpointerdown=e=>{if(d)return;const[s,n]=at(e),el=e.target.closest('.n');if(zone){const b=g.getBoundingClientRect(),x=document.createElement('i');x.className='bx';g.append(x);d={bx:x,x0:e.clientX-b.left,y0:e.clientY-b.top,e,cx:e.clientX};g.setPointerCapture(e.pointerId);d.tip=1;edge();return}if(rvel){if(!el)return;const o=NT(t)[+el.dataset.i];push();d={vl:o.v,o,el,y:e.clientY,gr:NS.has(o)?els().filter(q=>NS.has(q[1])).map(q=>[...q,q[1].v]):null,all:NS.has(o)?[...NS].map(n=>[n,n.v]):null};g.setPointerCapture(e.pointerId);$('#rvl').textContent='Fuerza '+Math.round(o.v*100);return}if(el){const o=NT(t)[+el.dataset.i];d={o,el,G:NS.has(o)&&NS.size>1?[...NS].map(n=>({o:n,s:n.s,l:n.l,n:n.n,el:els().find(q=>q[1]==n)?.[0]})):null,x:s,rz:s>o.s+Math.max(o.l*.6,o.l-1),s:o.s,l:o.l,n:o.n,g:n-o.n,cx:e.clientX,cy:e.clientY,mv:0}}
