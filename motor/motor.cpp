@@ -111,7 +111,7 @@ EX int voices() { int n = evn; for (int i = 0; i < VN; i++) n += vs[i].k != 0; r
 EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < VN; k++) if ((vs[k].k == SMP || vs[k].k == CLP || vs[k].k == PNO) && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
 
 // ---------- efectos ----------
-enum { REV = 1, DLY, NIV, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP };
+enum { REV = 1, DLY, NIV, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP, SPEC };
 const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 0;
 const int DL = 131072, RVN = 8192, LZ = 1024, LW = 64;
 EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK ? 96 * 4 : t == LIM || t == CPX ? (96 + LZ + 16) * 4 : t == OTT ? (96 + 96) * 4 : t == CLIP ? (96 + 192) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
@@ -752,9 +752,10 @@ EX void hush() { evn = rn = btOn = btW = 0; for (V &v : vs) if (v.k) { v.bye = 1
 // Mide hasta dos canales a la vez con un banco de filtros por octava. Solo trabaja con la pantalla abierta.
 // Las dos octavas altas van a frecuencia completa; cada octava siguiente, a la mitad: así todo el banco cuesta casi lo mismo que ellas.
 struct SpS { float z[12][6][4], d[11][6], ms[66], pk[66]; int ph[11]; };
-static SpS spS[4]; static int spCh[2] = {-1, -1}, spDet = 0, spB = 3, spN = 31, spSeen = 0; static unsigned spW = 0;
+static SpS spS[4]; static int spCh[2] = {-1, -1}, spAt = -1, spDet = 0, spB = 3, spN = 31, spSeen = 0; static unsigned spW = 0;
 static float spR[4][8192], spK[135], spA[12];
 EX float *spC() { return spK; } EX float *spRing(int i) { return spR[i]; } EX float *spMs(int i) { return spS[i].ms; } EX float *spPk(int i) { return spS[i].pk; } EX unsigned spPos() { return spW; }
+EX void spPosFx(int i) { spAt = i; } // en qué lugar de la cadena mira el efecto Espectro (-1: la salida del canal)
 EX void spSet(int a, int b, int det, int bpo, int n, float tau) {
   spCh[0] = a; spCh[1] = b; spDet = det; spB = bpo; spN = n; for (int g = 0; g < 12; g++) spA[g] = 1 - ex(-ISR * (g < 2 ? 1 : 1 << (g - 1)) / tau);
   __builtin_memset(spS, 0, sizeof spS); __builtin_memset(spR, 0, sizeof spR);
@@ -798,7 +799,7 @@ EX void process(double t0) {
   }
   for (int q = 0; q < nO; q++) {
     int i = ord_[q]; Ch &c = C[i]; if (!c.used) { if (c.scn) for (float &x : c.sc) x = 0; c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; continue; }
-    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on) { vis = i == scopeCh && (visFx < 0 || visFx == f); fx(c.fx[f], c.L, c.R); } smooth(c); if (c.scn) { c.scn = 0; for (int j = 0; j < 16; j++) c.sc[j] = peak2(c.L + j * 8, c.R + j * 8, 8); }
+    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on && c.fx[f].type == SPEC) { if (i == spCh[0] && spAt == f) spTap(0, c.L, c.R); } else if (c.fx[f].on) { vis = i == scopeCh && (visFx < 0 || visFx == f); fx(c.fx[f], c.L, c.R); } smooth(c); if (c.scn) { c.scn = 0; for (int j = 0; j < 16; j++) c.sc[j] = peak2(c.L + j * 8, c.R + j * 8, 8); }
     if (c.det) { // golpes dentro de un audio, sobre todo en graves
       c.det = 0; float k = 1 - ex(-ISR * 6.2831853f * 160), r1 = ex(-ISR / .03f), up = 1 - ex(-ISR / .03f), dn = 1 - ex(-ISR / .12f); for (int j = 0; j < B; j++) {
         float x = (c.L[j] + c.R[j]) * .5f; c.dl1 += (x - c.dl1) * k; c.dl2 += (c.dl1 - c.dl2) * k; float v = ab(c.dl2) + ab(x) * .12f; c.de1 = mx(v, c.de1 * r1); double T = t0 + j * (double)ISR;
@@ -817,16 +818,16 @@ EX void process(double t0) {
     }
     c.peak = mx(c.peak, pk); c.idle = pk > 1e-5f ? 0 : c.idle + B * ISR;
     if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
-    if (i == spCh[0]) spTap(0, c.L, c.R); if (i == spCh[1]) spTap(1, c.L, c.R);
+    if (i == spCh[0] && spAt < 0) spTap(0, c.L, c.R); if (i == spCh[1]) spTap(1, c.L, c.R);
   }
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
-  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
+  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV || M.fx[lf].type == SPEC)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
   float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   vis = scopeCh == MASTER; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; }
-  for (int f = 0; f < M.nfx; f++) if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);
+  for (int f = 0; f < M.nfx; f++) if (M.fx[f].on && M.fx[f].type == SPEC) { if (spCh[0] == MASTER && spAt == f) spTap(0, M.L, M.R); } else if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);
   if (!cap) comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
   for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
-  if (spCh[0] == MASTER) spTap(0, oL, oR); if (spCh[1] == MASTER) spTap(1, oL, oR);
+  if (spCh[0] == MASTER && spAt < 0) spTap(0, oL, oR); if (spCh[1] == MASTER) spTap(1, oL, oR);
   spEnd(); scopeW = (scopeW + B) & 4095;
   M.peak = mx(M.peak, pk);
 }
