@@ -520,6 +520,17 @@ static const int MO[11] = {0, 2048, 4096, 6144, 8192, 9216, 9728, 9984, 10112, 1
 static float *mt[64]; static float mv_[6]; EX void wtab(int i, float *p) { mt[i] = p; } EX float *marP() { return mv_; }
 struct Tb { const float *a, *b; float fr; int sh, bt; u32 mk; };
 IN Tb tbl(int t, float pos, float f) { int m = (int)__builtin_ceilf(lg2(2050 * f * ISR)); m = m < 0 ? 0 : m > 10 ? 10 : m; float x = cl(pos, 0, 1) * 15; int i = (int)x; if (i > 14) i = 14; const float *p = mt[t] + MO[m]; return {p + i * MST, p + (i + 1) * MST, x - i, 32 - MB[m], MB[m], (1u << MB[m]) - 1}; }
+// cuatro muestras de una vez: la mayor parte del gasto de un sinte con muchas voces está aquí
+typedef float f4 __attribute__((vector_size(16))); typedef u32 u4 __attribute__((vector_size(16)));
+typedef float f2 __attribute__((vector_size(8)));
+IN f4 par4(const float *a, u4 q, f4 r) { f2 A, B_, C_, D; __builtin_memcpy(&A, a + q[0], 8); __builtin_memcpy(&B_, a + q[1], 8); __builtin_memcpy(&C_, a + q[2], 8); __builtin_memcpy(&D, a + q[3], 8); // cada muestra y la que sigue
+  f4 u = __builtin_shufflevector(A, B_, 0, 1, 2, 3), v = __builtin_shufflevector(C_, D, 0, 1, 2, 3), x = __builtin_shufflevector(u, v, 0, 2, 4, 6), y = __builtin_shufflevector(u, v, 1, 3, 5, 7); return x + (y - x) * r; }
+IN u32 osc4(const Tb &t, u32 p, u32 in, int m, float *__restrict L, float *__restrict R, float g, float h) {
+  u4 P = {p, p + in, p + in * 2, p + in * 3}, I = {in * 4, in * 4, in * 4, in * 4}; bool two = t.fr > .001f; f4 F = {t.fr, t.fr, t.fr, t.fr}, G = {g, g, g, g}, H = {h, h, h, h};
+  for (int j = 0; j < m; j += 4) { u4 q = P >> t.sh; f4 r = __builtin_convertvector((P << t.bt) >> 1, f4) * 4.6566129e-10f, x = par4(t.a, q, r); if (two) x += (par4(t.b, q, r) - x) * F;
+    f4 l; __builtin_memcpy(&l, L + j, 16); l += x * G; __builtin_memcpy(L + j, &l, 16); if (R) { __builtin_memcpy(&l, R + j, 16); l += x * H; __builtin_memcpy(R + j, &l, 16); } P += I; }
+  return p + in * m;
+}
 IN float tl(const Tb &t, u32 p) { u32 q = p >> t.sh, n = (q + 1) & t.mk; float r = (float)(p << t.bt) * 2.3283064e-10f, x = t.a[q] + (t.a[n] - t.a[q]) * r, y = t.b[q] + (t.b[n] - t.b[q]) * r; return x + (y - x) * t.fr; }
 static void marStart(V &v, Ch &c, float n) {
   W &w = ws[&v - vs]; for (u32 i = 0; i < sizeof(W) / 4; i++) ((int *)&w)[i] = 0; float *Q = c.Q;
@@ -547,9 +558,10 @@ static void mar(V &v, int o) {
       const float *q = Q + k * 10; float lv0 = cl(q[7] + D[10 + k], 0, 1); if (!on[k] || lv0 < .003f) continue; int U = (int)q[5], wm = (int)q[2]; float a = wc[k], lv = lv0 * .7f / __builtin_sqrtf(U), sl = 1, dd = .5f; if (a < .004f) wm = 0;
       if (wm == 1) sl = 1 + 7 * a; else if (wm == 2) { dd = .5f - .46f * a; sl = .5f / dd; } else if (wm == 3) { dd = 1 - .94f * a; sl = 1 / dd; } else if (wm == 4) sl = 1 + a; else if (wm == 5) sl = 1 + 7 * a * a;
       if (wm == 5) { int j2 = 1 - k; u32 p = w.ph[19 + k], in = (u32)(f0[j2] * ISR * 4294967296.f); if (mt[(int)Q[j2 * 10]]) { Tb t = tbl((int)Q[j2 * 10], ps[j2], f0[j2]); for (int j = 0; j < m; j++) { z[j] = tl(t, p); p += in; } } else for (int j = 0; j < m; j++) { z[j] = s01(p); p += in; } w.ph[19 + k] = p; float g = a * a * 1.6f; for (int j = 0; j < m; j++) { z[j] *= g; z[j] -= __builtin_floorf(z[j]); } }
-      Tb t = tbl((int)q[0], ps[k], f0[k] * sl);
+      Tb t = tbl((int)q[0], ps[k], f0[k] * sl); if (D[3 + k] == 0 && Q[MPW] == 0) { if (t.fr < .06f) t.fr = 0; else if (t.fr > .94f) { t.a = t.b; t.fr = 0; } }
       for (int i = 0; i < U; i++) {
         float x = U > 1 ? 2.f * i / (U - 1) - 1 : 0, f = f0[k] * ex2(x * q[6] * .5f * mx(0, 1 + D[9] * 2) / 1200); u32 p = w.ph[k * 9 + i], in = (u32)(f * ISR * 4294967296.f); const float I32 = 2.3283064e-10f, F32 = 4294967040.f;
+        if (!wm && !(m & 3)) { float pn = st ? x * q[8] * (k ? -1 : 1) : 0; w.ph[k * 9 + i] = osc4(t, p, in, m, L, st ? R : nullptr, st ? lv * __builtin_sqrtf(1 - pn) : lv, lv * __builtin_sqrtf(1 + pn)); continue; }
         switch (wm) {
           case 1: for (int j = 0; j < m; j++) { float h = p * I32, g = h * sl; y[j] = tl(t, (u32)((g - (int)g) * F32)) * mn(1, (1 - h) * 6); p += in; } break; // sync con cierre suave
           case 2: { float ia = .5f / dd, ib = .5f / (1 - dd); for (int j = 0; j < m; j++) { float h = p * I32; y[j] = tl(t, (u32)((h < dd ? h * ia : .5f + (h - dd) * ib) * F32)); p += in; } } break;
@@ -569,14 +581,13 @@ static void mar(V &v, int o) {
     if (ft) pf(ft, cl(Q[MCU] * ex2(Q[MEC] * w.e2 + D[2] * 5 + Q[MKT] * (v.n - 60) / 12), 30, 18000), cl(Q[MRE] + D[12], 0, 1), L, R, m, st, w.f1, comb_[id][0], w.cw, cl(Q[MFV] + D[13], 0, 1));
     w.cw += m; if (dr) { for (int i = 0; i < m; i++) L[i] = th(L[i] * .8f * n) * dg; if (st) for (int i = 0; i < m; i++) R[i] = th(R[i] * .8f * n) * dg; }
     float vo = mx(0, 1 + D[7]) * Q[MPV], pn = cl(D[8], -1, 1), a = vo * mn(1, 1 - pn) * (st ? 1 : .7071f), b = vo * mn(1, 1 + pn) * (st ? 1 : .7071f); if (!w.on) { w.on = 1; w.gl = a; w.gr = b; } float da = (a - w.gl) / m, db_ = (b - w.gr) / m; const float *rr = st ? R : L;
-    for (int j = 0; j < m; j++) {
-      if (!v.rel && T + j * (double)ISR >= v.tr) v.rel = 1;
-      if (v.rel) v.e *= kr; else if (!v.st) { v.e += ra; if (v.e >= pk) { v.e = pk; v.st = 1; } } else v.e += (pk * Q[MS1] - v.e) * kd;
-      v.kg *= kb; float e = v.e * v.kg; w.gl += da; w.gr += db_; c.L[o + j] += L[j] * e * w.gl; c.R[o + j] += rr[j] * e * w.gr;
-    }
+    float E[16]; double left = (v.tr - T) * SR; int jr = v.rel || left <= 0 ? 0 : left >= m ? m : (int)__builtin_ceil(left);
+    for (int j = 0; j < jr; j++) { if (!v.st) { v.e += ra; if (v.e >= pk) { v.e = pk; v.st = 1; } } else v.e += (pk * Q[MS1] - v.e) * kd; v.kg *= kb; E[j] = v.e * v.kg; }
+    if (jr < m) { v.rel = 1; for (int j = jr; j < m; j++) { v.e *= kr; v.kg *= kb; E[j] = v.e * v.kg; } }
+    { float *__restrict l = c.L + o, *__restrict r = c.R + o; float ga = w.gl, gb = w.gr; for (int j = 0; j < m; j++) { float t = j + 1; l[j] += L[j] * E[j] * (ga + da * t); r[j] += rr[j] * E[j] * (gb + db_ * t); } w.gl = ga + da * m; w.gr = gb + db_ * m; }
     o += m;
   }
-  if ((v.rel && v.e < 2e-5f) || v.kg < 1e-4f || (v.st && Q[MS1] < .002f && v.e < 2e-5f)) v.k = 0;
+  if ((v.rel && v.e < 6e-5f) || v.kg < 1e-4f || (v.st && Q[MS1] < .002f && v.e < 6e-5f)) v.k = 0;
 }
 static void start(const Ev &e) {
   if (e.k == 9) { for (V &v : vs) if (v.k == CLP && v.u[1] < 16 && v.t < e.t - .05) { v.bye = 1; v.tv = .012f; } return; }
