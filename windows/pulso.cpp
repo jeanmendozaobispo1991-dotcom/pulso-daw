@@ -16,7 +16,7 @@ using namespace Microsoft::WRL; using std::wstring;
 
 static const wchar_t *CLS = L"PulsoVentana", *KEY = L"Software\\Pulso", *HOST = L"https://pulso.example/index.html";
 static ComPtr<ICoreWebView2Controller> ctl; static ComPtr<ICoreWebView2> web;
-static wstring dirApp, dirDatos, pendiente, prueba; static bool listo = false, sinMotor = false; static HWND win;
+static wstring dirApp, dirDatos, pendiente, prueba; static bool listo = false, sinMotor = false, rapido = false; static HWND win;
 static ComPtr<ICoreWebView2Environment> amb; static ComPtr<ICoreWebView2SharedBuffer> mem; // memoria que comparten la pantalla y el motor nativo
 
 static wstring carpeta(REFKNOWNFOLDERID id) { PWSTR p = nullptr; wstring r; if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p; CoTaskMemFree(p); return r; }
@@ -96,13 +96,13 @@ static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
   web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *a) -> HRESULT {
     LPWSTR u = nullptr, m = nullptr; a->get_Source(&u); if (u && !wcsncmp(u, L"https://pulso.example/", 22) && SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m && !wcscmp(m, L"motor")) motor(); CoTaskMemFree(u); CoTaskMemFree(m); return S_OK; }).Get(), nullptr);
   auto ir = [] { medir(); web->Navigate(HOST); ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); };
-  ComPtr<ICoreWebView2Environment12> e12; ComPtr<ICoreWebView2_17> w17; if (!sinMotor && SUCCEEDED(amb.As(&e12)) && SUCCEEDED(web.As(&w17)) && SUCCEEDED(web->AddScriptToExecuteOnDocumentCreated(L"window.PCN=1", Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([ir](HRESULT, LPCWSTR) -> HRESULT { ir(); return S_OK; }).Get()))) return S_OK;
+  ComPtr<ICoreWebView2Environment12> e12; ComPtr<ICoreWebView2_17> w17; if (!sinMotor && SUCCEEDED(amb.As(&e12)) && SUCCEEDED(web.As(&w17)) && SUCCEEDED(web->AddScriptToExecuteOnDocumentCreated(rapido ? L"window.PCN=1;try{localStorage.buf='rapido'}catch(e){}" : L"window.PCN=1", Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([ir](HRESULT, LPCWSTR) -> HRESULT { ir(); return S_OK; }).Get()))) return S_OK;
   ir(); return S_OK;
 }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); for (int i = 1; i < n; i++) { if (!wcsncmp(a[i], L"--prueba=", 9)) prueba = a[i] + 9; else if (!wcscmp(a[i], L"--sin-motor")) sinMotor = true; else if (PathFileExistsW(a[i])) { wchar_t f[MAX_PATH]; if (GetFullPathNameW(a[i], MAX_PATH, f, nullptr)) pendiente = f; } } LocalFree(a);
+  int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); for (int i = 1; i < n; i++) { if (!wcsncmp(a[i], L"--prueba=", 9)) prueba = a[i] + 9; else if (!wcscmp(a[i], L"--sin-motor")) sinMotor = true; else if (!wcscmp(a[i], L"--rapido")) rapido = true; else if (PathFileExistsW(a[i])) { wchar_t f[MAX_PATH]; if (GetFullPathNameW(a[i], MAX_PATH, f, nullptr)) pendiente = f; } } LocalFree(a);
   // una sola ventana: si ya está abierta, le pasa el proyecto
   HANDLE uno = CreateMutexW(nullptr, TRUE, L"Pulso.DAW"); if (GetLastError() == ERROR_ALREADY_EXISTS) { if (HWND o = FindWindowW(CLS, nullptr)) { if (!pendiente.empty()) { COPYDATASTRUCT c{1, (DWORD)((pendiente.size() + 1) * 2), (void *)pendiente.c_str()}; SendMessageTimeoutW(o, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 3000, nullptr); } if (IsIconic(o)) ShowWindow(o, SW_RESTORE); SetForegroundWindow(o); } return 0; }
   wchar_t e[MAX_PATH]; GetModuleFileNameW(nullptr, e, MAX_PATH); PathRemoveFileSpecW(e); dirApp = e; dirDatos = carpeta(FOLDERID_LocalAppData) + L"\\Pulso"; SHCreateDirectoryExW(nullptr, (dirDatos + L"\\entrada").c_str(), nullptr);

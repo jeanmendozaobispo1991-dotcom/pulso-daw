@@ -102,3 +102,8 @@ jobs:
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Pulso no respondió' }
           Get-Content prueba\resultado.txt; Get-Content prueba\motor.txt
+          # modo rápido, y se corta el servicio de sonido en plena canción: tiene que volver solo
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList '--rapido', "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
+          Start-Sleep 9; Restart-Service audiosrv -Force
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Pulso no respondió' }
+          Get-Content prueba\resultado.txt; Get-Content prueba\motor.txt
