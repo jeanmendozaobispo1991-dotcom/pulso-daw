@@ -66,7 +66,8 @@ static Ev ev[EN]; static int evn = 0;
 // Una nota de plugin ocupa una voz que no suena: solo recuerda cuándo soltarla. El sonido lo pone el plugin.
 enum { VSN = 8, VSTF = 17 };
 #ifdef PULSO_VST
-static VGan vst_ = {}; static VCtx vx = {120, 0, 0, 0}; static int vi_[CN]; EX void vsti(int c, int i) { vi_[c] = i + 1; }
+static VGan vst_ = {}; static VCtx vx = {120, 0, 0, 0}; static int vi_[CN]; struct Dl { float *b; int n, p; }; static Dl dl_[CN]; // espera de cada canal para llegar junto con los que pasan por plugins con atraso
+ EX void vsti(int c, int i) { vi_[c] = i + 1; }
 static void vOff(V &v, int o) { if (vst_.evento) vst_.evento(v.sl, 0, o, v.id, (int)(v.e + .5f), 0); v.k = 0; }
 static void vsn(V &v, int o, double t0) { if (vst_.evento && v.nd != 0) vst_.evento(v.sl, 2, 0, v.id, (int)(v.e + .5f), v.n + v.nd * B - v.e); if (v.bye) vOff(v, 0); else if (v.tr < t0 + B * (double)ISR) { int p = (int)((v.tr - t0) * SR); vOff(v, p < o + 1 ? (o + 1 < B ? o + 1 : B - 1) : p < B ? p : B - 1); } }
 #endif
@@ -917,6 +918,9 @@ EX void process(double t0) {
       float g = g0 + dg * j, l = c.L[j], r = c.R[j], y, z; if (c.pan <= 0) { y = l + r * a; z = r * b; } else { y = l * a; z = r + l * b; }
       y *= g; z *= g; c.L[j] = y; c.R[j] = z; pk = mx(pk, mx(ab(y), ab(z)));
     }
+#ifdef PULSO_VST
+    if (dl_[i].n) { Dl &q = dl_[i]; for (int j = 0; j < B; j++) { float l = q.b[q.p], r = q.b[q.p + 1]; q.b[q.p] = c.L[j]; q.b[q.p + 1] = c.R[j]; c.L[j] = l; c.R[j] = r; if ((q.p += 2) >= q.n * 2) q.p = 0; } }
+#endif
     for (int k = 0; k < ns[i]; k++) {
       int d = sd[i][k]; float a = sG[i][d], b = a + (sT[i][d] - a) * .2f, h = (b - a) / B; if (ab(b) < 1e-5f) b = 0; sG[i][d] = b; if (a == 0 && b == 0) { if (sT[i][d] == 0) sd[i][k--] = sd[i][--ns[i]]; continue; }
       Ch &D = C[d]; if (d != MASTER && !D.used) { for (int j = 0; j < B; j++) D.L[j] = D.R[j] = 0; D.used = 2; }
