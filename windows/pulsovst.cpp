@@ -65,7 +65,7 @@ struct Plug : IComponentHandler, IPlugFrame {
     auto &f = modulo->getFactory(); string u = U8(uid); for (auto &k : f.classInfos()) if (k.category() == kVstAudioEffectClass && (k.ID().toString() == u)) { nombre = k.name(); instr = k.subCategoriesString().find("Instrument") != string::npos; pr = owned(new PlugProvider(f, k, true)); break; }
     if (!pr) { err = L"El archivo ya no trae este plugin"; return false; } if (!pr->initialize() && !pr->getComponentPtr()) { err = L"El plugin no quiso iniciar"; return false; }
     co = pr->getComponentPtr(); ed = pr->getControllerPtr(); if (co) ap = como<IAudioProcessor>(co); if (!co || !ap) { err = L"No procesa audio"; return false; } if (ed) ed->setComponentHandler(this);
-    if (est.size()) poner(d64(est)); if (!preparar(err)) return false; buscarSlide();
+    if (est.size()) poner(d64(est)); else if (ed) { MemoryStream s; if (co->getState(&s) == kResultOk) { s.seek(0, IBStream::kIBSeekSet, nullptr); ed->setComponentState(&s); } } if (!preparar(err)) return false; buscarSlide();
     hilo = CreateThread(nullptr, 1 << 20, [](LPVOID p) -> DWORD { ((Plug *)p)->audio(); return 0; }, this, 0, nullptr); c->listo = 1; return true;
   }
   void buscarSlide() { if (!ed) return; if (auto x = como<INoteExpressionController>(ed)) { NoteExpressionTypeInfo t{}; for (int32 i = 0, m = x->getNoteExpressionCount(0, 0); i < m; i++) if (x->getNoteExpressionInfo(0, 0, i, t) == kResultOk && t.typeId == kTuningTypeID) nexp = true; } if (auto x = como<IMidiMapping>(ed)) if (x->getMidiControllerAssignment(0, 0, kPitchBend, pbend) != kResultOk) pbend = kNoParamId; }
