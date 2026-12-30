@@ -24,13 +24,17 @@ static void abrir(const wstring &ruta) {
   wstring d = dirDatos + L"\\entrada\\p.pulso"; if (!CopyFileW(ruta.c_str(), d.c_str(), FALSE)) return; SetFileAttributesW(d.c_str(), FILE_ATTRIBUTE_NORMAL);
   wstring js = L"fetch('https://entrada.example/p.pulso?'+Date.now()).then(r=>r.blob()).then(b=>prjAbrir(b))"; web->ExecuteScript(js.c_str(), nullptr);
 }
-static void medir() { if (!ctl) return; RECT r; GetClientRect(win, &r); ctl->put_Bounds(r); }
+static void medir() { if (!ctl) return; RECT r; GetClientRect(win, &r); ctl->put_Bounds(r);
+  // en pantallas chicas o con escala de 125-150 %, la interfaz se achica lo justo para que entre completa
+  double d = GetDpiForWindow(win) / 96.0, w = (r.right - r.left) / d, h = (r.bottom - r.top) / d; if (w < 50 || h < 50) return;
+  double z = min(1.0, min(w / 1180, h / 660)); ctl->put_ZoomFactor(max(.6, z)); }
 static void guardarVentana() { WINDOWPLACEMENT w{sizeof w}; if (GetWindowPlacement(win, &w)) RegSetKeyValueW(HKEY_CURRENT_USER, KEY, L"ventana", REG_BINARY, &w, sizeof w); }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_SIZE: if (ctl) { ctl->put_IsVisible(w != SIZE_MINIMIZED); medir(); } return 0;
     case WM_MOVE: if (ctl) ctl->NotifyParentWindowPositionChanged(); return 0;
+    case WM_DISPLAYCHANGE: medir(); return 0;
     case WM_SETFOCUS: if (ctl) ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO *)l)->ptMinTrackSize = {900, 600}; return 0;
     case WM_DPICHANGED: { RECT *r = (RECT *)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
@@ -39,9 +43,14 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CLOSE: guardarVentana(); if (web) { web->ExecuteScript(L"window.pcCerrar&&pcCerrar()", nullptr); SetTimer(h, 9, 350, nullptr); ShowWindow(h, SW_HIDE); return 0; } DestroyWindow(h); return 0;
     case WM_TIMER:
       if (w == 6) { KillTimer(h, 6); wstring p = pendiente; pendiente.clear(); abrir(p); }
+      if (w == 5) { // prueba: Ctrl + rueda de verdad, con el mouse sobre la playlist
+        KillTimer(h, 5); SetForegroundWindow(h); RECT r; GetWindowRect(h, &r); SetCursorPos((r.left + r.right) / 2, r.top + (r.bottom - r.top) * 4 / 10);
+        INPUT i[3] = {}; i[0].type = INPUT_KEYBOARD; i[0].ki.wVk = VK_CONTROL; i[1].type = INPUT_MOUSE; i[1].mi.dwFlags = MOUSEEVENTF_WHEEL; i[1].mi.mouseData = WHEEL_DELTA * 3; i[2] = i[0]; i[2].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(1, i, sizeof *i); Sleep(100); SendInput(1, i + 1, sizeof *i); SetTimer(h, 4, 500, nullptr); }
+      if (w == 4) { KillTimer(h, 4); INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = VK_CONTROL; i.ki.dwFlags = KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); }
       if (w == 9) { KillTimer(h, 9); DestroyWindow(h); }
       if (w == 7) { // prueba automática: saca una foto y un resumen, y se cierra
-        KillTimer(h, 7); web->ExecuteScript(L"JSON.stringify({pc:__t.DSK,canciones:__t.S.name,canales:__t.S.ch.length,bloques:__t.S.clips.length,sonando:!!__t.play,audio:__t.eng?.x.state,paso:+__t.posNow().toFixed(1),voces:__t.eng?.v.size})",
+        KillTimer(h, 7); web->ExecuteScript(L"JSON.stringify({pc:__t.DSK,canciones:__t.S.name,canales:__t.S.ch.length,bloques:__t.S.clips.length,sonando:!!__t.play,audio:__t.eng?.x.state,paso:+__t.posNow().toFixed(1),voces:__t.eng?.v.size,ancho:innerWidth,alto:innerHeight,zoomAntes:window.zp0,zoom:+__t.bw.toFixed(1),cuadro:window.fr_&&+(fr_.sort((a,b)=>a-b)[fr_.length*.9|0]).toFixed(1),gpu:(()=>{try{const g=document.createElement('canvas').getContext('webgl');return g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)}catch(e){return 0}})()})",
           Callback<ICoreWebView2ExecuteScriptCompletedHandler>([](HRESULT, LPCWSTR j) -> HRESULT {
             FILE *f = nullptr; _wfopen_s(&f, (prueba + L"\\resultado.txt").c_str(), L"w, ccs=UTF-8"); if (f) { fwprintf(f, L"%s\n", j); fclose(f); }
             ComPtr<IStream> s; SHCreateStreamOnFileEx((prueba + L"\\foto.png").c_str(), STGM_CREATE | STGM_WRITE, 0, TRUE, nullptr, &s);
@@ -75,7 +84,7 @@ static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
   web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *) -> HRESULT {
     if (listo) return S_OK; listo = true;
     if (!pendiente.empty()) SetTimer(win, 6, 1200, nullptr); // primero termina de cargar la canción anterior
-    if (!prueba.empty()) { web->ExecuteScript(L"setTimeout(()=>__t.A.play(),6000)", nullptr); SetTimer(win, 7, 12000, nullptr); } return S_OK; }).Get(), nullptr);
+    if (!prueba.empty()) { web->ExecuteScript(L"setTimeout(()=>{__t.A.play();window.zp0=__t.bw;window.fr_=[];let l=0;const f=t=>{if(l)fr_.push(t-l);l=t;requestAnimationFrame(f)};requestAnimationFrame(f)},6000)", nullptr); SetTimer(win, 7, 12000, nullptr); SetTimer(win, 5, 8000, nullptr); } return S_OK; }).Get(), nullptr);
   medir(); web->Navigate(HOST); ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return S_OK;
 }
 
