@@ -62,8 +62,8 @@ struct Plug : IComponentHandler, IPlugFrame {
 
   bool abrir(const wstring &uid, const wstring &N, const wstring &est, wstring &err) {
     map = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, N.c_str()); if (map) c = (Caja *)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Caja)); ida = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, (N + L".i").c_str()); vuelta = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, (N + L".v").c_str()); if (!c || !ida || !vuelta) { err = L"No hay memoria compartida"; return false; }
-    auto &f = modulo->getFactory(); string u = U8(uid); for (auto &k : f.classInfos()) if (k.category() == kVstAudioEffectClass && (k.ID().toString() == u)) { nombre = k.name(); instr = k.subCategoriesString().find("Instrument") != string::npos; pr = owned(new PlugProvider(f, k, false)); break; }
-    if (!pr) { err = L"El archivo ya no trae este plugin"; return false; } if (!pr->initialize()) { err = L"El plugin no quiso iniciar"; return false; }
+    auto &f = modulo->getFactory(); string u = U8(uid); for (auto &k : f.classInfos()) if (k.category() == kVstAudioEffectClass && (k.ID().toString() == u)) { nombre = k.name(); instr = k.subCategoriesString().find("Instrument") != string::npos; pr = owned(new PlugProvider(f, k, true)); break; }
+    if (!pr) { err = L"El archivo ya no trae este plugin"; return false; } if (!pr->initialize() && !pr->getComponentPtr()) { err = L"El plugin no quiso iniciar"; return false; }
     co = pr->getComponentPtr(); ed = pr->getControllerPtr(); if (co) ap = como<IAudioProcessor>(co); if (!co || !ap) { err = L"No procesa audio"; return false; } if (ed) ed->setComponentHandler(this);
     if (est.size()) poner(d64(est)); if (!preparar(err)) return false; buscarSlide();
     hilo = CreateThread(nullptr, 1 << 20, [](LPVOID p) -> DWORD { ((Plug *)p)->audio(); return 0; }, this, 0, nullptr); c->listo = 1; return true;
