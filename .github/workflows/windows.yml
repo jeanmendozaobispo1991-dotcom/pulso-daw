@@ -1,0 +1,69 @@
+name: Compilar Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: windows
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión
+        run: |
+          $v = [regex]::Match((Get-Content AndroidManifest.xml -Raw), 'versionName="([^"]+)"').Groups[1].Value
+          "PULSO_V=$v" >> $env:GITHUB_ENV
+      - name: WebView2
+        working-directory: windows
+        run: |
+          nuget install Microsoft.Web.WebView2 -OutputDirectory nuget -ExcludeVersion -NonInteractive
+          Invoke-WebRequest https://go.microsoft.com/fwlink/p/?LinkId=2124703 -OutFile WebView2.exe
+          if ((Get-AuthenticodeSignature WebView2.exe).SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'El instalador de WebView2 no viene firmado por Microsoft' }
+      - name: Compilar
+        working-directory: windows
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          mkdir app\web
+          for /f "tokens=1,2 delims=." %%a in ("%PULSO_V%") do set N=%%a,%%b,0,0
+          rc /nologo /dVNUM=%N% /dVTXT=\"%PULSO_V%\" /fo pulso.res pulso.rc || exit /b 1
+          set W=nuget\Microsoft.Web.WebView2\build\native
+          cl /nologo /std:c++17 /O2 /MT /EHsc /W3 /utf-8 /I%W%\include pulso.cpp pulso.res /Fe:app\Pulso.exe /link /SUBSYSTEM:WINDOWS %W%\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib shlwapi.lib dwmapi.lib version.lib || exit /b 1
+          copy ..\assets\*.* app\web\
+      - name: Probar que abre y suena
+        working-directory: windows
+        run: |
+          mkdir prueba | Out-Null
+          Copy-Item prueba.json prueba\prueba.pulso
+          $p = Start-Process app\Pulso.exe -ArgumentList "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Pulso no respondió' }
+          Get-Content prueba\resultado.txt
+          $r = (Get-Content prueba\resultado.txt -Raw).Trim() | ConvertFrom-Json | ConvertFrom-Json
+          if ($r.pc -ne 1 -or $r.canciones -notmatch 'Prueba' -or -not $r.sonando) { throw 'La prueba no pasó' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-windows
+          path: windows/prueba
+      - name: Instalador
+        working-directory: windows
+        run: |
+          $i = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $i)) { choco install innosetup -y --no-progress | Out-Null }
+          & $i /Q pulso.iss; if ($LASTEXITCODE) { exit 1 }
+          Start-Process salida\Pulso-Windows.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Pulso\web\index.html")) { throw 'No se instaló bien' }
+          (Get-FileHash salida\Pulso-Windows.exe).Hash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulso-Windows
+          path: windows/salida/Pulso-Windows.exe
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "windows-$env:PULSO_V-$env:GITHUB_RUN_NUMBER" windows/salida/Pulso-Windows.exe --title "Pulso $env:PULSO_V para Windows ($env:GITHUB_RUN_NUMBER)" --notes "Descarga Pulso-Windows.exe y ábrelo. Windows 10 u 11 de 64 bits." --target $env:GITHUB_SHA --latest=false

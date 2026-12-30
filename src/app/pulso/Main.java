@@ -71,6 +71,8 @@ public class Main extends Activity {
               return new WebResourceResponse("application/octet-stream", null, getAssets().open("piano.bin"));
             if (q.get(0).equals("ejemplos.js"))
               return new WebResourceResponse("text/javascript", "utf-8", getAssets().open("ejemplos.js"));
+            if (q.get(0).equals("mp3.js"))
+              return new WebResourceResponse("text/javascript", "utf-8", getAssets().open("mp3.js"));
             if (q.get(0).equals("entrada")) {
               Uri u = inn; inn = null;
               if (u != null) return new WebResourceResponse("application/octet-stream", null, getContentResolver().openInputStream(u));

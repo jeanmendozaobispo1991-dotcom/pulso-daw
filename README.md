@@ -21,9 +21,13 @@ Cada cambio en `main` compila la app y publica `Pulso.apk` en Releases. La firma
 
 ## Créditos
 
-Iconos de [Lucide](https://github.com/lucide-icons/lucide) (ISC) y tipografía [Barlow](https://github.com/jpt/barlow) (OFL 1.1). Licencias completas en `assets/licencias.txt`.
+Iconos de [Lucide](https://github.com/lucide-icons/lucide) (ISC) y tipografía [Barlow](https://github.com/jpt/barlow) (OFL 1.1). MP3 con [lamejs](https://github.com/zhuker/lamejs) (LGPL 3). Licencias completas en `assets/licencias.txt`.
 
 Piano: [Salamander Grand Piano V3](https://github.com/sfzinstruments/SalamanderGrandPiano), Yamaha C5 grabado por Alexander Holm (CC BY 3.0). Se eligieron 69 grabaciones y se recortaron, afinaron, nivelaron y comprimieron.
 
 ## Archivo de proyecto
 Un `.pulso` es la canción completa en JSON comprimido con gzip: `{pulso:1, s: canción, a: audios}`. Se carga y se guarda desde el menú Proyecto.
+
+## Windows
+
+`windows/` tiene el programa (C++ con WebView2) y su instalador. GitHub lo compila y lo prueba en cada subida: descarga `Pulso-Windows.exe` desde Releases.
