@@ -51,13 +51,14 @@ static void abrir(const Lin &a) { // abrir, número, ruta, clase, estado
 }
 
 // ---- búsqueda: cada archivo se revisa en un proceso aparte; si falla, no afecta a Pulso ----
+static wstring carpetaDe(REFKNOWNFOLDERID id) { PWSTR p = nullptr; wstring r; if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p; CoTaskMemFree(p); return r; }
 // recorre una carpeta. En la búsqueda por toda la PC se saltan las de Windows, las temporales y las descargas: ahí no se instalan plugins
 static ULONGLONG tAviso; static void aviso(const wstring &s);
 static bool saltar(const wstring &n) { for (const wchar_t *x : {L"Windows", L"Windows.old", L"$Recycle.Bin", L"System Volume Information", L"Recovery", L"$WinREAgent", L"Temp", L"Package Cache", L"WindowsApps", L"node_modules", L"Downloads", L"Descargas", L"INetCache", L"WinSxS", L"hostedtoolcache", L"site-packages", L"Microsoft Visual Studio", L"Windows Kits"}) if (!_wcsicmp(n.c_str(), x)) return true; return false; }
 static void juntarArchivos(const wstring &d, std::set<wstring> &o, int hondo = 0) {
   if (corta) return; WIN32_FIND_DATAW f; HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return;
   do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (n.size() > 5 && !_wcsicmp(n.c_str() + n.size() - 5, L".vst3")) o.insert(d + L"\\" + n); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && hondo < 6) juntarArchivos(d + L"\\" + n, o, hondo + 1); } while (FindNextFileW(h, &f)); FindClose(h); }
-// toda la PC: varios hilos a la vez y primero las carpetas de arriba, que es donde suelen estar
+// el disco de los programas: varios hilos a la vez y primero las carpetas de arriba, que es donde suelen estar
 struct Rastreo {
   std::mutex m; std::condition_variable hay; std::deque<std::pair<wstring, int>> cola; int activos = 0; std::set<wstring> ok; std::vector<std::thread> h;
   void hilo() {
@@ -65,7 +66,7 @@ struct Rastreo {
     while (true) { hay.wait(l, [&] { return !cola.empty() || !activos || corta || para; }); if (corta || para || cola.empty()) { hay.notify_all(); return; } auto [d, n] = cola.front(); cola.pop_front(); activos++; if (GetTickCount64() - tAviso > 250) { tAviso = GetTickCount64(); aviso(L"v\tmira\t" + d); } l.unlock();
       std::vector<wstring> sub, enc; WIN32_FIND_DATAW f; HANDLE q = FindFirstFileExW((d + L"\\*").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH); if (q != INVALID_HANDLE_VALUE) { do { wstring x = f.cFileName; if (x == L"." || x == L"..") continue; if (x.size() > 5 && !_wcsicmp(x.c_str() + x.size() - 5, L".vst3")) enc.push_back(d + L"\\" + x); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && n < 12 && x[0] != L'.' && !saltar(x)) sub.push_back(d + L"\\" + x); } while (FindNextFileW(q, &f)); FindClose(q); }
       l.lock(); for (auto &x : enc) ok.insert(x); for (auto &x : sub) cola.push_back({x, n + 1}); activos--; hay.notify_all(); } }
-  void empezar() { wchar_t u[256]; DWORD n = GetLogicalDriveStringsW(255, u); for (wchar_t *p = u; p < u + n && *p; p += wcslen(p) + 1) if (GetDriveTypeW(p) == DRIVE_FIXED) cola.push_back({wstring(p, 2), 0}); unsigned k = std::thread::hardware_concurrency(); k = k < 4 ? 4 : k > 8 ? 8 : k; for (unsigned i = 0; i < k; i++) h.emplace_back([this] { hilo(); }); }
+  void empezar() { cola.push_back({carpetaDe(FOLDERID_ProgramFiles).substr(0, 2), 0}); /* solo el disco donde Windows instala los programas */ unsigned k = std::thread::hardware_concurrency(); k = k < 4 ? 4 : k > 8 ? 8 : k; for (unsigned i = 0; i < k; i++) h.emplace_back([this] { hilo(); }); }
   bool sigue() { std::lock_guard<std::mutex> l(m); return !corta && !para && (activos || !cola.empty()); }
   std::set<wstring> van() { std::lock_guard<std::mutex> l(m); return ok; }
   ~Rastreo() { hay.notify_all(); for (auto &x : h) x.join(); }
@@ -75,7 +76,6 @@ static wstring leer(const wstring &p) { FILE *f = nullptr; if (_wfopen_s(&f, p.c
 static void escribir(const wstring &p, const wstring &w) { int k = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr); std::string s(k, 0); WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], k, nullptr, nullptr); FILE *f = nullptr; if (!_wfopen_s(&f, p.c_str(), L"wb") && f) { fwrite(s.data(), 1, s.size(), f); fclose(f); } }
 static wstring sello(const wstring &p) { WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a)) return L"0"; wchar_t b[64]; swprintf(b, 64, L"%08lx%08lx.%lu", a.ftLastWriteTime.dwHighDateTime, a.ftLastWriteTime.dwLowDateTime, a.nFileSizeLow); return b; }
 static void aviso(const wstring &s) { { std::lock_guard<std::mutex> l(mb); avisos.push_back(s); } PostMessageW(win, WM_VST, 2, 0); }
-static wstring carpetaDe(REFKNOWNFOLDERID id) { PWSTR p = nullptr; wstring r; if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p; CoTaskMemFree(p); return r; }
 // la lista guardada: por cada archivo una línea "A ruta sello" y debajo una "C ..." por plugin, o "X motivo"
 typedef std::map<wstring, std::pair<wstring, wstring>> Vieja;
 static Lin lineas(const wstring &s) { Lin l; size_t i = 0; while (i < s.size()) { size_t j = s.find(L'\n', i); if (j == wstring::npos) j = s.size(); if (j > i) l.push_back(s.substr(i, j - i)); i = j + 1; } return l; }
@@ -90,7 +90,7 @@ static bool procesar(const std::set<wstring> &f, Vieja &v, bool otra, bool calla
   int k = 0; wstring c = carpetaDe(FOLDERID_ProgramFiles), m = carpetaDe(FOLDERID_ProgramFilesCommon); for (auto &d : {c + L"\\VSTPlugins", c + L"\\VstPlugins64", c + L"\\Steinberg\\VSTPlugins", m + L"\\VST2", m + L"\\Steinberg\\VST2"}) k += contarVst2(d); if (k) nuevo += L"V\t" + std::to_wstring(k) + L"\n";
   if (callado && nuevo == leer(dat + L"\\plugins.txt")) return true; escribir(dat + L"\\plugins.txt", nuevo); aviso(L"v\tlista\n" + nuevo); return true;
 }
-// modo -1: al volver a Pulso, en silencio; 0: normal; 2: toda la PC. La primera vez siempre es toda la PC
+// modo -1: al volver a Pulso, en silencio; 0: normal; 2: todo el disco de programas. La primera vez siempre es así
 static void buscar(int modo) {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); wstring marca = dat + L"\\escaneo.txt"; if (GetFileAttributesW(marca.c_str()) == INVALID_FILE_ATTRIBUTES) modo = 2;
   Vieja v; wstring act; for (auto &l : lineas(leer(dat + L"\\plugins.txt"))) { if (!l.compare(0, 2, L"A\t")) { size_t t = l.find(L'\t', 2); act = l.substr(2, t - 2); v[act] = {l.substr(t + 1), L""}; } else if (l[0] != L'V' && !act.empty()) v[act].second += l + L"\n"; } for (auto i = v.begin(); i != v.end();) if (i->second.second.empty()) i = v.erase(i); else ++i;
