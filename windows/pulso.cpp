@@ -12,11 +12,14 @@
 #include "WebView2.h"
 #include "audio.h"
 #include "puente.h"
+#include "vstmotor.h"
+#include <fstream>
+#include <sstream>
 using namespace Microsoft::WRL; using std::wstring;
 
 static const wchar_t *CLS = L"PulsoVentana", *KEY = L"Software\\Pulso", *HOST = L"https://pulso.example/index.html";
 static ComPtr<ICoreWebView2Controller> ctl; static ComPtr<ICoreWebView2> web;
-static wstring dirApp, dirDatos, pendiente, prueba; static bool listo = false, sinMotor = false, rapido = false; static HWND win;
+static wstring dirApp, dirDatos, pendiente, prueba; static bool listo = false, sinMotor = false, rapido = false, pruebaVst = false; static HWND win;
 static ComPtr<ICoreWebView2Environment> amb; static ComPtr<ICoreWebView2SharedBuffer> mem; // memoria que comparten la pantalla y el motor nativo
 
 static wstring carpeta(REFKNOWNFOLDERID id) { PWSTR p = nullptr; wstring r; if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p; CoTaskMemFree(p); return r; }
@@ -41,7 +44,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SETFOCUS: if (ctl) ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO *)l)->ptMinTrackSize = {900, 600}; return 0;
     case WM_DPICHANGED: { RECT *r = (RECT *)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
-    case WM_COPYDATA: { auto c = (COPYDATASTRUCT *)l; if (c->dwData == 1 && c->cbData >= 2 && c->cbData < 65536) { wstring s((wchar_t *)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); if (PathFileExistsW(s.c_str())) abrir(s); } return TRUE; }
+    case WM_COPYDATA: { auto c = (COPYDATASTRUCT *)l; if (c->dwData == 3) { vst_proceso(c); return TRUE; } if (c->dwData == 1 && c->cbData >= 2 && c->cbData < 65536) { wstring s((wchar_t *)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); if (PathFileExistsW(s.c_str())) abrir(s); } return TRUE; }
+    case WM_VST: if (w == 3) { if (GetForegroundWindow() != h) vst_frente(l != 0); } else vst_aviso(w, l); return 0;
+    case WM_ACTIVATEAPP: vst_frente(w || vst_mio((DWORD)l)); break; // las ventanas de plugins quedan delante solo mientras se usa Pulso
     case WM_ERASEBKGND: { RECT r; GetClientRect(h, &r); static HBRUSH b = CreateSolidBrush(RGB(18, 16, 18)); FillRect((HDC)w, &r, b); return 1; }
     case WM_CLOSE: guardarVentana(); if (web) { web->ExecuteScript(L"window.pcCerrar&&pcCerrar()", nullptr); SetTimer(h, 9, 350, nullptr); ShowWindow(h, SW_HIDE); return 0; } DestroyWindow(h); return 0;
     case WM_TIMER:
@@ -59,7 +64,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             ComPtr<IStream> s; SHCreateStreamOnFileEx((prueba + L"\\foto.png").c_str(), STGM_CREATE | STGM_WRITE, 0, TRUE, nullptr, &s);
             web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, s.Get(), Callback<ICoreWebView2CapturePreviewCompletedHandler>([s](HRESULT) -> HRESULT { s->Commit(0); DestroyWindow(win); return S_OK; }).Get()); return S_OK; }).Get()); }
       return 0;
-    case WM_DESTROY: audio_cerrar(); if (ctl) ctl->Close(); web = nullptr; ctl = nullptr; PostQuitMessage(0); return 0;
+    case WM_DESTROY: audio_cerrar(); vst_cerrar(); if (ctl) ctl->Close(); web = nullptr; ctl = nullptr; PostQuitMessage(0); return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
@@ -71,7 +76,7 @@ static void falta() {
 }
 // el motor nativo se enciende cuando la página lo pide; si Windows no lo permite, suena el del navegador
 static void motor() {
-  if (mem) audio_pagina(); else { ComPtr<ICoreWebView2Environment12> e; if (FAILED(amb.As(&e)) || FAILED(e->CreateSharedBuffer(TOTAL, &mem))) return; BYTE *p = nullptr; if (FAILED(mem->get_Buffer(&p))) return; audio_abrir(p, audio_frecuencia()); }
+  if (mem) { vst_reinicio(); audio_pagina(); } else { ComPtr<ICoreWebView2Environment12> e; if (FAILED(amb.As(&e)) || FAILED(e->CreateSharedBuffer(TOTAL, &mem))) return; BYTE *p = nullptr; if (FAILED(mem->get_Buffer(&p))) return; int sr = audio_frecuencia(); vst_motor(sr); audio_abrir(p, sr); }
   ComPtr<ICoreWebView2_17> w; if (SUCCEEDED(web.As(&w))) w->PostSharedBufferToScript(mem.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, L"{}");
 }
 static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
@@ -92,9 +97,10 @@ static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
   web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *) -> HRESULT {
     if (listo) return S_OK; listo = true;
     if (!pendiente.empty()) SetTimer(win, 6, 1200, nullptr); // primero termina de cargar la canción anterior
+    if (pruebaVst) { std::ifstream f(dirApp + L"\\prueba_vst.js", std::ios::binary); std::stringstream z; z << f.rdbuf(); std::string u = z.str(); int k = MultiByteToWideChar(CP_UTF8, 0, u.data(), (int)u.size(), nullptr, 0); wstring j(k, 0); MultiByteToWideChar(CP_UTF8, 0, u.data(), (int)u.size(), &j[0], k); web->ExecuteScript((L"setTimeout(()=>{" + j + L"},7000)").c_str(), nullptr); return S_OK; }
     if (!prueba.empty()) { web->ExecuteScript(L"setTimeout(()=>{__t.A.play();window.zp0=__t.bw;window.fr_=[];let l=0;const f=t=>{if(l)fr_.push(t-l);l=t;requestAnimationFrame(f)};requestAnimationFrame(f)},6000)", nullptr); SetTimer(win, 7, 12000, nullptr); SetTimer(win, 5, 8000, nullptr); } return S_OK; }).Get(), nullptr);
   web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *a) -> HRESULT {
-    LPWSTR u = nullptr, m = nullptr; a->get_Source(&u); if (u && !wcsncmp(u, L"https://pulso.example/", 22) && SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m && !wcscmp(m, L"motor")) motor(); CoTaskMemFree(u); CoTaskMemFree(m); return S_OK; }).Get(), nullptr);
+    LPWSTR u = nullptr, m = nullptr; a->get_Source(&u); if (u && !wcsncmp(u, L"https://pulso.example/", 22) && SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m) { if (!wcscmp(m, L"motor")) motor(); else if (m[0] == L'v' && m[1] == L'\t') { if (!prueba.empty() && !wcscmp(m, L"v\tmatar")) vst_matar(); else if (!prueba.empty() && !wcscmp(m, L"v\tfoto")) CloseHandle(CreateFileW((prueba + L"\\foto.pide").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); else vst_pagina(m); } else if (!prueba.empty() && !wcsncmp(m, L"prueba\t", 7)) { FILE *f = nullptr; _wfopen_s(&f, (prueba + L"\\vst.txt").c_str(), L"w, ccs=UTF-8"); if (f) { fwprintf(f, L"%s\n", m + 7); fclose(f); } DestroyWindow(win); } } CoTaskMemFree(u); CoTaskMemFree(m); return S_OK; }).Get(), nullptr);
   auto ir = [] { medir(); web->Navigate(HOST); ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); };
   ComPtr<ICoreWebView2Environment12> e12; ComPtr<ICoreWebView2_17> w17; if (!sinMotor && SUCCEEDED(amb.As(&e12)) && SUCCEEDED(web.As(&w17)) && SUCCEEDED(web->AddScriptToExecuteOnDocumentCreated(rapido ? L"window.PCN=1;try{localStorage.buf='rapido'}catch(e){}" : L"window.PCN=1", Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([ir](HRESULT, LPCWSTR) -> HRESULT { ir(); return S_OK; }).Get()))) return S_OK;
   ir(); return S_OK;
@@ -102,7 +108,7 @@ static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); for (int i = 1; i < n; i++) { if (!wcsncmp(a[i], L"--prueba=", 9)) prueba = a[i] + 9; else if (!wcscmp(a[i], L"--sin-motor")) sinMotor = true; else if (!wcscmp(a[i], L"--rapido")) rapido = true; else if (PathFileExistsW(a[i])) { wchar_t f[MAX_PATH]; if (GetFullPathNameW(a[i], MAX_PATH, f, nullptr)) pendiente = f; } } LocalFree(a);
+  int n = 0; LPWSTR *a = CommandLineToArgvW(GetCommandLineW(), &n); for (int i = 1; i < n; i++) { if (!wcsncmp(a[i], L"--prueba=", 9)) prueba = a[i] + 9; else if (!wcscmp(a[i], L"--sin-motor")) sinMotor = true; else if (!wcscmp(a[i], L"--prueba-vst")) pruebaVst = true; else if (!wcscmp(a[i], L"--rapido")) rapido = true; else if (PathFileExistsW(a[i])) { wchar_t f[MAX_PATH]; if (GetFullPathNameW(a[i], MAX_PATH, f, nullptr)) pendiente = f; } } LocalFree(a);
   // una sola ventana: si ya está abierta, le pasa el proyecto
   HANDLE uno = CreateMutexW(nullptr, TRUE, L"Pulso.DAW"); if (GetLastError() == ERROR_ALREADY_EXISTS) { if (HWND o = FindWindowW(CLS, nullptr)) { if (!pendiente.empty()) { COPYDATASTRUCT c{1, (DWORD)((pendiente.size() + 1) * 2), (void *)pendiente.c_str()}; SendMessageTimeoutW(o, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 3000, nullptr); } if (IsIconic(o)) ShowWindow(o, SW_RESTORE); SetForegroundWindow(o); } return 0; }
   wchar_t e[MAX_PATH]; GetModuleFileNameW(nullptr, e, MAX_PATH); PathRemoveFileSpecW(e); dirApp = e; dirDatos = carpeta(FOLDERID_LocalAppData) + L"\\Pulso"; SHCreateDirectoryExW(nullptr, (dirDatos + L"\\entrada").c_str(), nullptr);
@@ -110,6 +116,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
   win = CreateWindowExW(0, CLS, L"Pulso", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1440, 900, nullptr, nullptr, hi, nullptr); BOOL osc = TRUE; DwmSetWindowAttribute(win, 20, &osc, sizeof osc);
   WINDOWPLACEMENT w{sizeof w}; DWORD z = sizeof w; bool hay = RegGetValueW(HKEY_CURRENT_USER, KEY, L"ventana", RRF_RT_REG_BINARY, nullptr, &w, &z) == ERROR_SUCCESS && z == sizeof w && w.length == sizeof w;
   if (hay && prueba.empty()) { if (w.showCmd == SW_SHOWMINIMIZED) w.showCmd = SW_SHOWNORMAL; SetWindowPlacement(win, &w); } else ShowWindow(win, prueba.empty() ? SW_SHOWMAXIMIZED : show); UpdateWindow(win);
+  vst_iniciar(win, dirApp, dirDatos, [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); });
   SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--autoplay-policy=no-user-gesture-required");
   HRESULT r = CreateCoreWebView2EnvironmentWithOptions(nullptr, (dirDatos + L"\\web").c_str(), nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT hr, ICoreWebView2Environment *v) -> HRESULT {
     if (FAILED(hr) || !v) { falta(); return S_OK; } amb = v; return v->CreateCoreWebView2Controller(win, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(creada).Get()); }).Get()); if (FAILED(r)) falta();

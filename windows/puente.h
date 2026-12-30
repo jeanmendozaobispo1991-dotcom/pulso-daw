@@ -13,3 +13,7 @@ void pu_reinicio(Puente *);              // la página se volvió a cargar
 bool pu_bombear(Puente *);               // hilo de preparación: devuelve si hubo algo
 void pu_audio(Puente *, float *lr, int n); // hilo de audio: n cuadros estéreo intercalados
 void pu_grabar(Puente *, float *a, size_t max, size_t *n); // para las pruebas
+// lo que el motor le pide a los plugins externos
+struct VCtx { double tempo, ppq; int64_t muestra; int tocando; };
+struct VGan { void (*evento)(int i, int k, int off, int id, int n, double v); void (*tocar)(int i, const VCtx &); void (*juntar)(int i, float *L, float *R); void (*efecto)(int i, float *L, float *R, const VCtx &); };
+void pu_vst(const VGan &);

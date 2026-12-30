@@ -38,7 +38,7 @@ struct Huesped {
   // como recién abierto, sin volver a calcular tablas
   void limpiar() {
     hush(); rtClear(); raw(0); setScope(-1, -1); spSet(-1, -1, 0, 3, 31, 1); sp = lm = false; vf = -1; sn = 1; am.clear();
-    for (int c = 0; c < CN; c++) { efectos(c, Val{3}); chreset(c); gaSet(c, 1); chset(c, c == MASTER ? 1.f : 0.f, 0, 1); }
+    for (int c = 0; c < CN; c++) { efectos(c, Val{3}); chreset(c); gaSet(c, 1); vsti(c, -1); chset(c, c == MASTER ? 1.f : 0.f, 0, 1); }
     while (!sl.empty()) quitar(sl.begin()->first);
   }
   void correr(double t) { process(t); nb++; }
@@ -58,6 +58,7 @@ struct Huesped {
     const std::string &k = m.a[0].s; auto N = [&](int i) { return i + 1 < m.len() ? m.a[i + 1].d : 0; }; auto I = [&](int i) { return (int)N(i); }; auto F = [&](int i) { return (float)N(i); }; auto V = [&](int i) -> const Val & { static Val nada; return i + 1 < m.len() ? m.a[i + 1] : nada; };
     if (k == "ev") post(I(0), I(1), I(2), I(3), I(4), N(5), F(6), F(7), F(8), F(9));
     else if (k == "off") noteOff(I(0), N(1));
+    else if (k == "ra" && I(2) == 5) { if (F(6) == F(7)) post(10, 0, I(3), (int)(uint32_t)(int64_t)N(4), 0, N(0), F(6), 0, 0, 0); else for (int q = 0; q < 4; q++) post(10, 0, I(3), (int)(uint32_t)(int64_t)N(4), 0, N(0) + N(1) * q / 4, F(6) + (F(7) - F(6)) * (q + 1) / 4, 0, 0, 0); }
     else if (k == "ra") ramp(N(0), F(1), I(2), I(3), I(4), I(5), F(6), F(7));
     else if (k == "sl") slide(I(0), N(1), F(2), F(3)); else if (k == "bt") beat(N(0), N(1), N(2)); else if (k == "hush") hush(); else if (k == "sps") setSps(F(0)); else if (k == "cut") cut(I(0));
     else if (k == "g") { bool u = false; for (auto &q : am) u |= q.c == I(0) && q.k == 1; chset(I(0), F(1), u ? gp(I(0))[2] : F(2), I(3)); }
@@ -70,6 +71,7 @@ struct Huesped {
     else if (k == "rs") { efectos(I(0), Val{3}); chreset(I(0)); }
     else if (k == "fx") efectos(I(0), V(1));
     else if (k == "fm") { auto &o = fx[I(0)]; int a = I(1), b = I(2); if (a >= (int)o.size() || b >= (int)o.size()) return; fxmove(I(0), a, b); auto q = o[a]; o.erase(o.begin() + a); o.insert(o.begin() + b, q); for (auto &z : am) if (z.c == I(0) && z.k == 3) z.a = z.a == a ? b : a < b && z.a > a && z.a <= b ? z.a - 1 : a > b && z.a >= b && z.a < a ? z.a + 1 : z.a; }
+    else if (k == "vi") vsti(I(0), I(1)); else if (k == "vp") post(10, 0, I(0), (int)(uint32_t)(int64_t)N(1), 0, N(2), F(3), 0, 0, 0);
     else if (k == "lm") { lmRst(); ln = 0; }
     else if (k == "sc") { setScope(I(0), m.len() > 3 ? I(2) : -1); vf = I(0) < 0 ? -1 : m.len() > 3 ? I(2) : -1; sn = I(0) < 0 ? 1 : I(1); }
     else if (k == "sp") { bool x = m.len() > 8 && m.a[8].si(); sp = I(0) >= 0 && !x; spn = I(1) < 0 ? 1 : 2; sp3 = I(2) == 3; lm = I(0) >= 0; if (m.len() > 9 && m.a[9].si()) { lmRst(); ln = 0; } if (V(4).t == 2 || V(4).t == 3) { float *o = spC(); for (int j = 0; j < V(4).len() && j < 135; j++) o[j] = V(4).at(j); }

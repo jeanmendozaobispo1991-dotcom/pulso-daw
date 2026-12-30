@@ -62,6 +62,14 @@ static struct { V *begin() { return vs_; } V *end() { return vs_ + nv; } operato
 struct Ev { double t; int k, ch, sl, id, fl; float n, v, d, o; int on; };
 static Ev ev[EN]; static int evn = 0;
 
+// ---------- plugins externos (solo PC) ----------
+// Una nota de plugin ocupa una voz que no suena: solo recuerda cuándo soltarla. El sonido lo pone el plugin.
+enum { VSN = 8, VSTF = 17 };
+#ifdef PULSO_VST
+static VGan vst_ = {}; static VCtx vx = {120, 0, 0, 0}; static int vi_[CN]; EX void vsti(int c, int i) { vi_[c] = i + 1; }
+static void vOff(V &v, int o) { if (vst_.evento) vst_.evento(v.sl, 0, o, v.id, (int)(v.e + .5f), 0); v.k = 0; }
+static void vsn(V &v, int o, double t0) { if (vst_.evento && v.nd != 0) vst_.evento(v.sl, 2, 0, v.id, (int)(v.e + .5f), v.n + v.nd * B - v.e); if (v.bye) vOff(v, 0); else if (v.tr < t0 + B * (double)ISR) { int p = (int)((v.tr - t0) * SR); vOff(v, p < o + 1 ? (o + 1 < B ? o + 1 : B - 1) : p < B ? p : B - 1); } }
+#endif
 // ---------- slide por nota ----------
 // Una nota que ya suena resbala sin volver a atacar. Se guarda por número de nota, así cada una de un acorde va por su lado.
 struct Sd { int id, st; double t, e; float n, n0; }; static Sd sd_[128]; static int sdn = 0;
@@ -123,7 +131,7 @@ EX void setSps(float s) { SPS = s; }
 EX float *chp(int c) { return C[c].P; }
 EX float *chq(int c) { return C[c].Q; }
 EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if (snap) { C[c].g = g; C[c].pan = p; } if (c < MASTER && c >= nC) nC = c + 1; }
-EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) vs[i].k = 0; for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
+EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) { if (vs[i].k == 8) vs[i].bye = 1; else vs[i].k = 0; } for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
 static int visFx = -1; EX void setScope(int c, int f) { scopeCh = c; visFx = f; }
 EX float *scopeP() { return scope; }
 EX float peak(int c) { float p = C[c].peak; C[c].peak = 0; return p; }
@@ -134,7 +142,7 @@ EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < nv;
 enum { REV = 1, DLY, NIV, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP, SPEC };
 const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 0;
 const int DL = 131072, RVN = 8192, LZ = 1024, LW = 64;
-EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK ? 96 * 4 : t == LIM || t == CPX ? (96 + LZ + 16) * 4 : t == OTT ? (96 + 96) * 4 : t == CLIP ? (96 + 192) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
+EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK || t == 17 ? 96 * 4 : t == LIM || t == CPX ? (96 + LZ + 16) * 4 : t == OTT ? (96 + 96) * 4 : t == CLIP ? (96 + 192) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
 EX void setN(int c, int n) { C[c].nfx = n; }
 // cambia un efecto de lugar con todo su estado, para no cortar colas ni ecos
 EX void fxmove(int c, int i, int j) {
@@ -298,6 +306,9 @@ static float limit(float *L, float *R, float *Z, u32 w, float g0, float g1, floa
 IN float clipf(float x, float a, float q) { float v = ab(x), d = mx(v - a, 0), y = v >= 2 - a ? 1 : v - d * d * q; return x < 0 ? -y : y; }
 static const int RL[8] = {1187, 1423, 1601, 1867, 2053, 2251, 2399, 2617}, RA[4] = {142, 379, 107, 277};
 static void fx(Fx &f, float *L, float *R) {
+#ifdef PULSO_VST
+  if (f.type == VSTF) { if (vst_.efecto) vst_.efecto((int)f.m[0], L, R, vx); return; }
+#endif
   for (int k = 0; k < 4; k++) f.q[k] += (f.p[k] - f.q[k]) * .16f;
   float *p = f.q, *s = f.s; u32 w = f.w;
   switch (f.type) {
@@ -434,7 +445,12 @@ static void fx(Fx &f, float *L, float *R) {
 }
 
 // ---------- voces ----------
-static V *take() { V *b = vs; float bs = 1e30f; for (V &v : vs) { if (!v.k) return &v; float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } return b; }
+#ifdef PULSO_VST
+#define SUELTA(v) if ((v).k == VSN) vOff(v, 0)
+#else
+#define SUELTA(v)
+#endif
+static V *take() { V *b = vs; float bs = 1e30f; for (V &v : vs) { if (!v.k) return &v; float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } SUELTA(*b); return b; }
 // ---------- Prisma: 4 osciladores, 2 filtros, 2 envolventes, 2 LFO y 4 rutas de modulación ----------
 // Q: por oscilador [modo, onda, carácter, semitonos, voces, desafinado, nivel, ancho]; lo demás, en el orden de PQ() en la app.
 // Lo apagado no se calcula, y si el sonido es mono se filtra una sola vez.
@@ -610,12 +626,18 @@ static void mar(V &v, int o) {
   if ((v.rel && v.e < 6e-5f) || v.kg < 1e-4f || (v.st && Q[MS1] < .002f && v.e < 6e-5f)) v.k = 0;
 }
 static void start(const Ev &e) {
+#ifdef PULSO_VST
+  if (e.k == 10) { int o = e.t > now0 ? (int)((e.t - now0) * SR) : 0; if (vst_.evento) vst_.evento(e.sl, 3, o < B ? o : B - 1, e.id, 0, e.n); return; }
+#endif
   if (e.k == 9) { for (V &v : vs) if (v.k == CLP && v.u[1] < 16 && v.t < e.t - .05) { v.bye = 1; v.tv = .012f; } return; }
   if (e.fl == 1 || e.fl == 2) for (V &v : vs) if (v.k == SMP && v.hat) { v.bye = 1; v.tv = .008f; }
   if (e.k != CLP && e.k != CLK && e.t > C[e.ch].trg + 1e-3) { C[e.ch].trg0 = C[e.ch].trg; C[e.ch].trg = e.t; }
   if (e.k == CLP && e.fl == 16) for (V &v : vs) if (v.k == CLP && v.ch == e.ch && v.u[1] >= 16) { v.bye = 1; v.tv = .004f; } // slicer: un corte apaga al anterior
   V &v = *take(); Ch *c = &C[e.ch]; for (u32 i = 0; i < sizeof(V) / 4; i++) ((int *)&v)[i] = 0;
   v.k = e.k; v.ch = e.ch; v.id = e.id; v.t = e.t < now0 ? now0 : e.t; v.n = e.n; v.v = e.v; v.kg = 1; v.age = ++ages; v.sl = e.sl; v.tr = e.d < 0 ? 1e18 : v.t + e.d;
+#ifdef PULSO_VST
+  if (v.k == VSN) { v.e = (float)(int)(e.n + .5f); int o = (int)((v.t - now0) * SR); if (vst_.evento) vst_.evento(v.sl, 1, o < 0 ? 0 : o < B ? o : B - 1, v.id, (int)v.e, v.v); return; }
+#endif
   if (v.k == PRI) { priStart(v, *c, e.n); return; } if (v.k == MAR) { marStart(v, *c, e.n); return; }
   if (v.k == SYN) {
     float *P = c->P; v.u[0] = P[MIX] < .99f ? (int)P[U1] : 0; v.u[1] = P[MIX] > .01f ? (int)P[U2] : 0;
@@ -772,7 +794,7 @@ static float oL[B], oR[B], kl[B], cs[16], cm[1024]; static u32 cw = 0;
 EX float *outL() { return oL; }
 EX float *outR() { return oR; }
 EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1}; return 1; }
-EX void noteOff(int id, double t) { for (V &v : vs) if ((v.k == SYN || v.k == PRI || v.k == PNO || v.k == MAR) && v.id == id) v.tr = t < v.t + .01 ? v.t + .01 : t; for (int i = 0; i < evn; i++) if (ev[i].id == id) ev[i].d = mx(.01f, t - ev[i].t); }
+EX void noteOff(int id, double t) { for (V &v : vs) if ((v.k == SYN || v.k == PRI || v.k == PNO || v.k == MAR || v.k == 8) && v.id == id) v.tr = t < v.t + .01 ? v.t + .01 : t; for (int i = 0; i < evn; i++) if (ev[i].id == id) ev[i].d = mx(.01f, t - ev[i].t); }
 // canales convertidos en audio: leer el sonido de un canal y cortar su audio cuando vuelve en vivo
 EX float *chL(int c) { return C[c].L; }
 EX float *chR(int c) { return C[c].R; }
@@ -866,12 +888,23 @@ EX void process(double t0) {
   if (sdn) slides(t0); else if (sdu) for (V &v : vs) v.nd = v.ki = 0; sdu = sdn;
   for (V &v : vs) if (v.k) {
     int o = v.t > t0 ? (int)((v.t - t0) * SR + .5) : 0; if (o >= B) o = B - 1; int us = C[v.ch].used;
-    if (v.k == SYN) syn(v, o); else if (v.k == PRI) pri(v, o); else if (v.k == MAR) mar(v, o); else if (v.k == PNO) pno(v, o); else if (v.k == CLK) { for (; o < B; o++) { v.lf += v.n * ISR; v.e += ISR; kl[o] += sn(v.lf - (int)v.lf) * .35f * ex(-v.e * 117); } if (v.e > .06f || v.bye) v.k = 0; } else smp(v, o);
+    if (v.k == SYN) syn(v, o); else if (v.k == PRI) pri(v, o); 
+#ifdef PULSO_VST
+    else if (v.k == VSN) vsn(v, o, t0);
+#endif
+    else if (v.k == MAR) mar(v, o); else if (v.k == PNO) pno(v, o); else if (v.k == CLK) { for (; o < B; o++) { v.lf += v.n * ISR; v.e += ISR; kl[o] += sn(v.lf - (int)v.lf) * .35f * ex(-v.e * 117); } if (v.e > .06f || v.bye) v.k = 0; } else smp(v, o);
     C[v.ch].used = us;
   }
   if (sdu || sdn) slid();
+#ifdef PULSO_VST
+  vx.muestra = (long long)(t0 * SR + .5); vx.tocando = btOn; if (btOn) { vx.tempo = 15 / bt.sp; vx.ppq = (bt.s + (t0 - bt.t) / bt.sp) * .25; } else vx.tempo = 15 / SPS;
+  for (int i = 0; i < nC; i++) if (vi_[i] && C[i].used && vst_.tocar) vst_.tocar(vi_[i] - 1, vx);
+#endif
   for (int q = 0; q < nO; q++) {
     int i = ord_[q]; Ch &c = C[i]; if (!c.used) { if (c.scn) for (float &x : c.sc) x = 0; c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; continue; }
+#ifdef PULSO_VST
+    if (vi_[i] && vst_.juntar) vst_.juntar(vi_[i] - 1, c.L, c.R);
+#endif
     vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on && c.fx[f].type == SPEC) { if (i == spCh[0] && spAt == f) spTap(0, c.L, c.R); } else if (c.fx[f].on) { vis = i == scopeCh && (visFx < 0 || visFx == f); fx(c.fx[f], c.L, c.R); } smooth(c); if (c.scn) { c.scn = 0; for (int j = 0; j < 16; j++) c.sc[j] = peak2(c.L + j * 8, c.R + j * 8, 8); }
     if (c.det) { // golpes dentro de un audio, sobre todo en graves
       c.det = 0; float k = 1 - ex(-ISR * 6.2831853f * 160), r1 = ex(-ISR / .03f), up = 1 - ex(-ISR / .03f), dn = 1 - ex(-ISR / .12f); for (int j = 0; j < B; j++) {

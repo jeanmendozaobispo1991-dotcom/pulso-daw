@@ -30,11 +30,14 @@ jobs:
         run: |
           for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           mkdir app\web
+          mkdir obj
           for /f "tokens=1,2 delims=." %%a in ("%PULSO_V%") do set N=%%a,%%b,0,0
           rc /nologo /dVNUM=%N% /dVTXT=\"%PULSO_V%\" /fo pulso.res pulso.rc || exit /b 1
           set W=nuget\Microsoft.Web.WebView2\build\native
           "C:\Program Files\LLVM\bin\clang-cl.exe" /nologo /std:c++17 /O2 /clang:-O3 /clang:-ffast-math /clang:-march=x86-64-v2 /MT /EHsc /utf-8 /I..\motor /c puente.cpp /Fopuente.obj || exit /b 1
-          cl /nologo /std:c++17 /O2 /MT /EHsc /W3 /utf-8 /I%W%\include pulso.cpp audio.cpp puente.obj pulso.res /Fe:app\Pulso.exe /link /SUBSYSTEM:WINDOWS %W%\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib shlwapi.lib dwmapi.lib version.lib avrt.lib || exit /b 1
+          cl /nologo /std:c++17 /O2 /MT /EHsc /W3 /utf-8 /I%W%\include pulso.cpp audio.cpp vstmotor.cpp puente.obj pulso.res /Fe:app\Pulso.exe /link /SUBSYSTEM:WINDOWS %W%\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib shlwapi.lib dwmapi.lib version.lib avrt.lib || exit /b 1
+          set V=vst3\public.sdk\source
+          cl /nologo /std:c++17 /O2 /MT /EHsc /W1 /utf-8 /DRELEASE /DNDEBUG /DUNICODE /D_UNICODE /Ivst3 pulsovst.cpp %V%\vst\hosting\module.cpp %V%\vst\hosting\module_win32.cpp %V%\vst\hosting\hostclasses.cpp %V%\vst\hosting\pluginterfacesupport.cpp %V%\vst\hosting\plugprovider.cpp %V%\vst\hosting\connectionproxy.cpp %V%\vst\hosting\processdata.cpp %V%\vst\hosting\eventlist.cpp %V%\vst\hosting\parameterchanges.cpp %V%\vst\utility\stringconvert.cpp %V%\vst\vstinitiids.cpp %V%\common\memorystream.cpp %V%\common\commonstringconvert.cpp %V%\common\threadchecker_win32.cpp vst3\pluginterfaces\base\funknown.cpp vst3\pluginterfaces\base\coreiids.cpp vst3\pluginterfaces\base\ustring.cpp pulso.res /Foobj\ /Fe:app\PulsoVST.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib shlwapi.lib dwmapi.lib avrt.lib uuid.lib || exit /b 1
           copy ..\assets\*.* app\web\
       - name: Probar que abre y suena
         working-directory: windows
@@ -107,3 +110,19 @@ jobs:
           Start-Sleep 9; Restart-Service audiosrv -Force
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Pulso no respondió' }
           Get-Content prueba\resultado.txt; Get-Content prueba\motor.txt
+      - name: Plugins de verdad
+        run: |
+          $u = (Invoke-RestMethod https://api.github.com/repos/surge-synthesizer/releases-xt/releases/latest).assets | Where-Object { $_.name -match 'win64.*pluginsonly.*zip$' } | Select-Object -First 1
+          Write-Host $u.name; Invoke-WebRequest $u.browser_download_url -OutFile s.zip; Expand-Archive s.zip s
+          $d = 'C:\Program Files\Common Files\VST3'; mkdir $d -Force | Out-Null
+          Get-ChildItem s -Recurse -Filter *.vst3 | Where-Object { $_.FullName -notmatch '\.vst3\\' } | ForEach-Object { Write-Host $_.FullName; Copy-Item $_.FullName $d -Recurse -Force }
+          Set-Content "$d\Roto.vst3" 'esto no es un plugin'
+          Copy-Item windows\prueba_vst.js "$env:LOCALAPPDATA\Programs\Pulso\"
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList '--prueba-vst', "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
+          for ($i = 0; $i -lt 1500 -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100
+            if (Test-Path prueba\foto.pide) { Remove-Item prueba\foto.pide; Start-Sleep 1; Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0, 0, 0, 0, $m.Size)
+              $j = New-Object IO.MemoryStream; $m.Save($j, [Drawing.Imaging.ImageFormat]::Jpeg); $t = [Convert]::ToBase64String($j.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 8000) { Write-Host "FOTO $($t.Substring($k, [Math]::Min(8000, $t.Length - $k)))" } } }
+          if (-not $p.HasExited) { $p.Kill(); Write-Host 'NO TERMINO' }
+          if (Test-Path prueba\vst.txt) { Get-Content prueba\vst.txt }
+          Get-Content "$env:LOCALAPPDATA\Pulso\plugins.txt"
