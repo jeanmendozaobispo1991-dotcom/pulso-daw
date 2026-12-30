@@ -786,8 +786,47 @@ static void spRun(SpS &s, const float *x) {
     }
   }
 }
+// ---------- medidores de sonoridad (ITU-R BS.1770 / EBU R 128) ----------
+// Bloques de 100 ms: momentáneo = 4, RMS y fase = 3, corto = 30. El integrado y el rango salen de histogramas de 0,1 LU,
+// así la memoria no crece aunque se mida una hora. Solo corre con la pantalla del Espectro abierta.
+enum { LH = 900 };
+struct LmB { double k, l, r, x; float tp; };
+struct Lm { double z[2][4], ce[2][LH], th[LH + 1]; unsigned cn[2][LH]; LmB b[30], a; float h[2][16 + B]; int n, N, w, c; float o[13]; };
+static Lm lm; static double lmA[7]; static float lmF[3][16];
+EX float *lmP() { return lm.o; }
+EX void lmRst() {
+  __builtin_memset(&lm, 0, sizeof lm); lm.N = (int)(SR * .1f + .5f);
+  auto tn = [](double x) { double y = x * x; return x * (1 + y * (1 / 3. + y * (2 / 15. + y * (17 / 315. + y * 62 / 2835.)))); };
+  double k = tn(3.141592653589793 * 1681.974450955533 / SR), q = k / .7071752369554196, V = 1.584864701130855, W = 1.258720930232562, d = 1 / (1 + q + k * k);
+  lmA[0] = (V + W * q + k * k) * d; lmA[1] = 2 * (k * k - V) * d; lmA[2] = (V - W * q + k * k) * d; lmA[3] = 2 * (k * k - 1) * d; lmA[4] = (1 - q + k * k) * d;
+  k = tn(3.141592653589793 * 38.13547087602444 / SR); q = k / .5003270373238773; d = 1 / (1 + q + k * k); lmA[5] = 2 * (k * k - 1) * d; lmA[6] = (1 - q + k * k) * d;
+  double t = 1.1724653045822981e-7; for (int i = 0; i <= LH; i++) { lm.th[i] = t; t *= 1.0232929922807541; } // -70 LUFS y pasos de 0,1
+  for (int f = 0; f < 3; f++) { float s = 0; for (int i = 0; i < 16; i++) { float u = i - 7 - (f + 1) * .25f, v = 1 - u * u / 70.f; s += lmF[f][i] = (i & 1 ? -1.f : 1.f) / u * v * v; } for (int i = 0; i < 16; i++) lmF[f][i] /= s; }
+}
+static void lmAdd(int h, double e) { if (e < lm.th[0]) return; int a = 0, b = LH; while (b - a > 1) { int m = (a + b) >> 1; if (lm.th[m] <= e) a = m; else b = m; } lm.cn[h][a]++; lm.ce[h][a] += e; }
+static double lmGate(int h, double k, unsigned &n) { double e = 0, g; n = 0; for (int i = 0; i < LH; i++) { e += lm.ce[h][i]; n += lm.cn[h][i]; } if (!n) return 0; g = e / n * k; e = 0; n = 0; for (int i = 0; i < LH; i++) if (lm.cn[h][i] && lm.ce[h][i] >= g * lm.cn[h][i]) { e += lm.ce[h][i]; n += lm.cn[h][i]; } return h ? g : e / n; }
+static void lmBlk() {
+  double iN = 1. / lm.N; lm.a.k *= iN; lm.a.l *= iN; lm.a.r *= iN; lm.a.x *= iN; lm.b[lm.w] = lm.a; lm.a = {}; lm.w = (lm.w + 1) % 30; lm.c++;
+  double m = 0, s = 0, l = 0, r = 0, x = 0; float t = 0; for (int i = 0; i < 30; i++) { const LmB &b = lm.b[(lm.w + 29 - i) % 30]; s += b.k; t = mx(t, b.tp); if (i < 4) m += b.k; if (i < 3) { l += b.l; r += b.r; x += b.x; } }
+  m /= 4; s /= 30; float *o = lm.o; unsigned n; if (lm.c >= 4) { lmAdd(0, m); o[10] = mx(o[10], (float)m); } if (lm.c >= 30) { lmAdd(1, s); o[11] = mx(o[11], (float)s); }
+  o[0] = lm.c; o[1] = m; o[2] = s; o[3] = lmGate(0, .1, n); o[5] = mx(o[5], t); o[6] = t; o[7] = l / 3; o[8] = r / 3; o[9] = l * r > 1e-16 ? x / __builtin_sqrt(l * r) : 0;
+  double g = lmGate(1, .01, n); o[12] = n; if (n > 1) { unsigned p = (unsigned)((n - 1) * .1 + .5), q = (unsigned)((n - 1) * .95 + .5), u = 0; int a = -1, b = 0; for (int i = 0; i < LH; i++) { if (!lm.cn[1][i] || lm.ce[1][i] < g * lm.cn[1][i]) continue; u += lm.cn[1][i]; if (a < 0 && u > p) a = i; if (u > q) { b = i; break; } } o[4] = (b - a) * .1f; }
+}
+static void lmRun(const float *L, const float *R) {
+  const float *in[2] = {L, R}; const double *A = lmA; float t = lm.a.tp;
+  for (int c = 0; c < 2; c++) { // pico real: 4 puntos por muestra, solo donde podría superar al máximo del bloque
+    float *h = lm.h[c]; __builtin_memcpy(h + 16, in[c], sizeof(float) * B);
+    for (int j = 1; j <= B; j++) { float m = mx(ab(h[j + 7]), ab(h[j + 8])); t = mx(t, m); if (mx(m, mx(ab(h[j + 6]), ab(h[j + 9]))) * 1.6f <= t) continue; for (int f = 0; f < 3; f++) { float s = 0; for (int i = 0; i < 16; i++) s += h[j + i] * lmF[f][i]; t = mx(t, ab(s)); } }
+  }
+  lm.a.tp = t;
+  for (int j = 0; j < B; j++) {
+    double e = 0; for (int c = 0; c < 2; c++) { double *z = lm.z[c], x = in[c][j], y = A[0] * x + z[0], w; z[0] = A[1] * x - A[3] * y + z[1]; z[1] = A[2] * x - A[4] * y + 1e-25; w = y + z[2]; z[2] = -2 * y - A[5] * w + z[3]; z[3] = y - A[6] * w; e += w * w; }
+    lm.a.k += e; lm.a.l += L[j] * L[j]; lm.a.r += R[j] * R[j]; lm.a.x += L[j] * R[j]; if (++lm.n >= lm.N) { lm.n = 0; lmBlk(); }
+  }
+  for (int c = 0; c < 2; c++) __builtin_memmove(lm.h[c], lm.h[c] + B, sizeof(float) * 16);
+}
 static void spTap(int q, const float *L, const float *R) {
-  static const float Z[B] = {}; if (!L) L = R = Z; float *u = spR[q * 2] + (spW & 8191), *v = spR[q * 2 + 1] + (spW & 8191); spSeen |= 1 << q;
+  static const float Z[B] = {}; if (!L) L = R = Z; if (!q) lmRun(L, R); if (!spN) { spSeen |= 1 << q; return; } float *u = spR[q * 2] + (spW & 8191), *v = spR[q * 2 + 1] + (spW & 8191); spSeen |= 1 << q;
   for (int j = 0; j < B; j++) { u[j] = spDet == 0 ? (L[j] + R[j]) * .5f : spDet == 2 ? R[j] : L[j]; v[j] = R[j]; }
   spRun(spS[q * 2], u); if (spDet == 3) spRun(spS[q * 2 + 1], v);
 }
