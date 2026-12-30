@@ -31,6 +31,7 @@
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 using namespace Steinberg; using namespace Steinberg::Vst; using std::wstring; using std::string;
+namespace Steinberg { DEF_CLASS_IID(IPlugFrame) DEF_CLASS_IID(IPlugViewContentScaleSupport) }
 enum { WM_VST = WM_APP + 7 };
 static HWND yo, pulso; static wstring ruta; static VST3::Hosting::Module::Ptr modulo; static HINSTANCE hi;
 
