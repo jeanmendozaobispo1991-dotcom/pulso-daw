@@ -2,7 +2,10 @@
 #include "vstcaja.h"
 #include "puente.h"
 #include <shlobj.h>
+#include <algorithm>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -50,11 +53,23 @@ static void abrir(const Lin &a) { // abrir, número, ruta, clase, estado
 // ---- búsqueda: cada archivo se revisa en un proceso aparte; si falla, no afecta a Pulso ----
 // recorre una carpeta. En la búsqueda por toda la PC se saltan las de Windows, las temporales y las descargas: ahí no se instalan plugins
 static ULONGLONG tAviso; static void aviso(const wstring &s);
-static bool saltar(const wstring &n) { for (const wchar_t *x : {L"Windows", L"Windows.old", L"$Recycle.Bin", L"System Volume Information", L"Recovery", L"$WinREAgent", L"Temp", L"Package Cache", L"WindowsApps", L"node_modules", L"Downloads", L"Descargas", L"INetCache", L"WinSxS"}) if (!_wcsicmp(n.c_str(), x)) return true; return false; }
-static void juntarArchivos(const wstring &d, std::set<wstring> &o, int hondo = 0, bool toda = false) {
-  if (corta || (toda && para)) return; if (toda && GetTickCount64() - tAviso > 250) { tAviso = GetTickCount64(); aviso(L"v\tmira\t" + d); }
-  WIN32_FIND_DATAW f; HANDLE h = FindFirstFileExW((d + L"\\*").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH); if (h == INVALID_HANDLE_VALUE) return;
-  do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (n.size() > 5 && !_wcsicmp(n.c_str() + n.size() - 5, L".vst3")) o.insert(d + L"\\" + n); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(toda && ((f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || saltar(n))) && hondo < (toda ? 14 : 6)) juntarArchivos(d + L"\\" + n, o, hondo + 1, toda); } while (FindNextFileW(h, &f)); FindClose(h); }
+static bool saltar(const wstring &n) { for (const wchar_t *x : {L"Windows", L"Windows.old", L"$Recycle.Bin", L"System Volume Information", L"Recovery", L"$WinREAgent", L"Temp", L"Package Cache", L"WindowsApps", L"node_modules", L"Downloads", L"Descargas", L"INetCache", L"WinSxS", L"hostedtoolcache", L"site-packages", L"Microsoft Visual Studio", L"Windows Kits"}) if (!_wcsicmp(n.c_str(), x)) return true; return false; }
+static void juntarArchivos(const wstring &d, std::set<wstring> &o, int hondo = 0) {
+  if (corta) return; WIN32_FIND_DATAW f; HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return;
+  do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (n.size() > 5 && !_wcsicmp(n.c_str() + n.size() - 5, L".vst3")) o.insert(d + L"\\" + n); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && hondo < 6) juntarArchivos(d + L"\\" + n, o, hondo + 1); } while (FindNextFileW(h, &f)); FindClose(h); }
+// toda la PC: varios hilos a la vez y primero las carpetas de arriba, que es donde suelen estar
+struct Rastreo {
+  std::mutex m; std::condition_variable hay; std::deque<std::pair<wstring, int>> cola; int activos = 0; std::set<wstring> ok; std::vector<std::thread> h;
+  void hilo() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); std::unique_lock<std::mutex> l(m);
+    while (true) { hay.wait(l, [&] { return !cola.empty() || !activos || corta || para; }); if (corta || para || cola.empty()) { hay.notify_all(); return; } auto [d, n] = cola.front(); cola.pop_front(); activos++; if (GetTickCount64() - tAviso > 250) { tAviso = GetTickCount64(); aviso(L"v\tmira\t" + d); } l.unlock();
+      std::vector<wstring> sub, enc; WIN32_FIND_DATAW f; HANDLE q = FindFirstFileExW((d + L"\\*").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH); if (q != INVALID_HANDLE_VALUE) { do { wstring x = f.cFileName; if (x == L"." || x == L"..") continue; if (x.size() > 5 && !_wcsicmp(x.c_str() + x.size() - 5, L".vst3")) enc.push_back(d + L"\\" + x); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && n < 12 && x[0] != L'.' && !saltar(x)) sub.push_back(d + L"\\" + x); } while (FindNextFileW(q, &f)); FindClose(q); }
+      l.lock(); for (auto &x : enc) ok.insert(x); for (auto &x : sub) cola.push_back({x, n + 1}); activos--; hay.notify_all(); } }
+  void empezar() { wchar_t u[256]; DWORD n = GetLogicalDriveStringsW(255, u); for (wchar_t *p = u; p < u + n && *p; p += wcslen(p) + 1) if (GetDriveTypeW(p) == DRIVE_FIXED) cola.push_back({wstring(p, 2), 0}); unsigned k = std::thread::hardware_concurrency(); k = k < 4 ? 4 : k > 8 ? 8 : k; for (unsigned i = 0; i < k; i++) h.emplace_back([this] { hilo(); }); }
+  bool sigue() { std::lock_guard<std::mutex> l(m); return !corta && !para && (activos || !cola.empty()); }
+  std::set<wstring> van() { std::lock_guard<std::mutex> l(m); return ok; }
+  ~Rastreo() { hay.notify_all(); for (auto &x : h) x.join(); }
+};
 static int contarVst2(const wstring &d, int hondo = 0) { int k = 0; WIN32_FIND_DATAW f; HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return 0; do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (hondo < 4) k += contarVst2(d + L"\\" + n, hondo + 1); } else if (n.size() > 4 && !_wcsicmp(n.c_str() + n.size() - 4, L".dll")) k++; } while (FindNextFileW(h, &f)); FindClose(h); return k; }
 static wstring leer(const wstring &p) { FILE *f = nullptr; if (_wfopen_s(&f, p.c_str(), L"rb") || !f) return L""; std::string s; char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f))) s.append(b, n); fclose(f); int k = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0); wstring w(k, 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], k); return w; }
 static void escribir(const wstring &p, const wstring &w) { int k = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr); std::string s(k, 0); WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], k, nullptr, nullptr); FILE *f = nullptr; if (!_wfopen_s(&f, p.c_str(), L"wb") && f) { fwrite(s.data(), 1, s.size(), f); fclose(f); } }
@@ -81,8 +96,8 @@ static void buscar(int modo) {
   Vieja v; wstring act; for (auto &l : lineas(leer(dat + L"\\plugins.txt"))) { if (!l.compare(0, 2, L"A\t")) { size_t t = l.find(L'\t', 2); act = l.substr(2, t - 2); v[act] = {l.substr(t + 1), L""}; } else if (l[0] != L'V' && !act.empty()) v[act].second += l + L"\n"; } for (auto i = v.begin(); i != v.end();) if (i->second.second.empty()) i = v.erase(i); else ++i;
   Lin car = lineas(leer(dat + L"\\carpetas.txt")); std::set<wstring> f; juntarArchivos(carpetaDe(FOLDERID_ProgramFilesCommon) + L"\\VST3", f); juntarArchivos(carpetaDe(FOLDERID_LocalAppData) + L"\\Programs\\Common\\VST3", f); for (auto &e : car) juntarArchivos(e, f);
   if (procesar(f, v, modo == 2, modo < 0) && modo == 2) {
-    std::set<wstring> g; wchar_t u[256]; DWORD n = GetLogicalDriveStringsW(255, u); for (wchar_t *p = u; p < u + n && *p; p += wcslen(p) + 1) if (GetDriveTypeW(p) == DRIVE_FIXED) juntarArchivos(wstring(p, 2), g, 0, true);
-    if (!corta) { wstring mas; std::set<wstring> pad; for (auto &p : g) if (!f.count(p)) { wstring d = p.substr(0, p.rfind(L'\\')); if (d.size() > 3) { pad.insert(d); f.insert(p); } } for (auto &d : pad) mas += d + L"\n"; if (!mas.empty()) { escribir(dat + L"\\carpetas.txt", leer(dat + L"\\carpetas.txt") + mas); procesar(f, v, false, false); } if (!para) escribir(marca, L"1\n"); } }
+    Rastreo R; R.empezar(); auto nuevas = [&] { bool hay = false; for (auto &p : R.van()) if (!f.count(p)) { size_t k = p.rfind(L'\\'); if (k < 3) continue; wstring d = p.substr(0, k); if (std::find(car.begin(), car.end(), d) == car.end()) { car.push_back(d); escribir(dat + L"\\carpetas.txt", leer(dat + L"\\carpetas.txt") + d + L"\n"); } f.insert(p); hay = true; } if (hay) procesar(f, v, false, false); };
+    while (R.sigue()) { Sleep(200); nuevas(); } nuevas(); if (!para && !corta) escribir(marca, L"1\n"); }
   para = false; aviso(L"v\tfin"); buscando = false;
 }
 void vst_iniciar(HWND w, const wstring &p, const wstring &d, void (*f)(const wstring &)) { win = w; prog = p; dat = d; pag = f; pu_vst({evento, tocar, juntar, efecto}); }
@@ -112,5 +127,5 @@ void vst_aviso(WPARAM w, LPARAM l) {
 void vst_reinicio() { for (int i = 0; i < VMAX; i++) quitar(i); }
 void vst_frente(bool f) { for (auto &k : casas) if (k.second.w) PostMessageW(k.second.w, WM_VST, f, 0); }
 bool vst_mio(DWORD h) { HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, h); if (!t) return false; DWORD p = GetProcessIdOfThread(t); CloseHandle(t); for (auto &k : casas) if (k.second.pid == p) return true; return false; }
-void vst_cerrar() { corta = true; if (hb.joinable()) hb.join(); for (auto &k : casas) { if (k.second.espera) UnregisterWait(k.second.espera); if (k.second.w) PostMessageW(k.second.w, WM_CLOSE, 0, 0); else TerminateProcess(k.second.proc, 0); } }
+void vst_cerrar() { corta = true; para = true; if (hb.joinable()) hb.join(); for (auto &k : casas) { if (k.second.espera) UnregisterWait(k.second.espera); if (k.second.w) PostMessageW(k.second.w, WM_CLOSE, 0, 0); else TerminateProcess(k.second.proc, 0); } }
 void vst_matar() { for (auto &k : casas) TerminateProcess(k.second.proc, 7); } // solo para las pruebas
