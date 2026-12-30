@@ -3,8 +3,14 @@
 typedef unsigned int u32;
 #define EX extern "C" __attribute__((visibility("default")))
 #define IN static inline __attribute__((always_inline))
-const int B = 128, VN = 64, CN = 64, MASTER = 63, FN = 12, EN = 1024, TN = 2048, MIP = 11;
+const int B = 128, VN = 256, CN = 64, MASTER = 63, FN = 12, EN = 4096, TN = 2048, MIP = 11;
 const float PI = 3.14159265f;
+// pasar a entero: fuera de rango da 0 en todos los procesadores, como en WebAssembly
+#ifdef __wasm__
+#define U32(x) ((u32)(x))
+#else
+IN u32 U32(double x) { return x >= 0 && x < 4294967296. ? static_cast<u32>((long long)x) : 0; }
+#endif
 static float SR = 44100, ISR = 1 / 44100.f, SPS = .14f;
 static double now0 = 0;
 
@@ -51,7 +57,8 @@ struct V {
   float n, v, e, kg, gl, fe, lf, tv, drv0; u32 ph[14]; float l1, l2, r1, r2, amp;
   int sl; double pos, inc, end; float fi, fo; float nd, ki; // slide: cuánto cambia el tono en este bloque y el paso por muestra
 };
-static V vs[VN]; static u32 ages = 0;
+static V vs_[VN]; static int nv = 64; // voces a la vez: 64 en el celular, 256 en la PC
+static struct { V *begin() { return vs_; } V *end() { return vs_ + nv; } operator V *() { return vs_; } } vs; EX void voz(int n) { nv = n < 8 ? 8 : n > VN ? VN : n; } static u32 ages = 0;
 struct Ev { double t; int k, ch, sl, id, fl; float n, v, d, o; int on; };
 static Ev ev[EN]; static int evn = 0;
 
@@ -116,12 +123,12 @@ EX void setSps(float s) { SPS = s; }
 EX float *chp(int c) { return C[c].P; }
 EX float *chq(int c) { return C[c].Q; }
 EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if (snap) { C[c].g = g; C[c].pan = p; } if (c < MASTER && c >= nC) nC = c + 1; }
-EX void chreset(int c) { for (int i = 0; i < VN; i++) if (vs[i].k && vs[i].ch == c) vs[i].k = 0; for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
+EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) vs[i].k = 0; for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
 static int visFx = -1; EX void setScope(int c, int f) { scopeCh = c; visFx = f; }
 EX float *scopeP() { return scope; }
 EX float peak(int c) { float p = C[c].peak; C[c].peak = 0; return p; }
-EX int voices() { int n = evn; for (int i = 0; i < VN; i++) n += vs[i].k != 0; return n; }
-EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < VN; k++) if ((vs[k].k == SMP || vs[k].k == CLP || vs[k].k == PNO) && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
+EX int voices() { int n = evn; for (int i = 0; i < nv; i++) n += vs[i].k != 0; return n; }
+EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < nv; k++) if ((vs[k].k == SMP || vs[k].k == CLP || vs[k].k == PNO) && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
 
 // ---------- efectos ----------
 enum { REV = 1, DLY, NIV, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP, SPEC };
@@ -184,7 +191,7 @@ static int okn(int n, int mask) { return mask >> (((n % 12) + 12) % 12) & 1; }
 static float near(float m, int mask) { int c = (int)__builtin_floorf(m + .5f); for (int d = 0; d < 7; d++) { int a = c + d, b = c - d; bool x = okn(a, mask), y = okn(b, mask); if (x && y) return ab(a - m) <= ab(b - m) ? a : b; if (x) return a; if (y) return b; } return c; }
 static float deg(float n, int d, int mask) { int c = (int)n, s = d > 0 ? 1 : -1; for (int k = 0; k != d;) { c += s; if (okn(c, mask)) k += s; } return c; }
 static void detect(Tn &t, const float *dec, const float *X) {
-  static float a[1200], d[420]; const float R2 = SR * .5f; const int W = R2 * .028f, mxl = R2 / 70, mnl = R2 / 950, n = W + mxl + 2; u32 e = (u32)(t.w * .5);
+  static float a[1200], d[420]; const float R2 = SR * .5f; const int W = R2 * .028f, mxl = R2 / 70, mnl = R2 / 950, n = W + mxl + 2; u32 e = U32(t.w * .5);
   float en = 0; for (int i = 0; i < n; i++) { a[i] = dec[(e - n + i) & 4095]; en += a[i] * a[i]; }
   int best = 0; float ap = 1;
   if (en / n > 1e-7f) {
@@ -440,7 +447,7 @@ static float shape(float p, int s, float h) { return s == 0 ? sn(p) : s == 1 ? 1
 static const float *wav(int w, float f) { if (!w) return sinT; int m = (int)__builtin_ceilf(lg2(2050 * f * ISR)); m = m < 0 ? 0 : m > 10 ? 10 : m; return wt[w == 1 ? 2 : w - 2][m]; } // seno, triángulo, sierra, cuadrada
 static void priStart(V &v, Ch &c, float n) {
   W &w = ws[&v - vs]; for (u32 i = 0; i < sizeof(W) / 4; i++) ((int *)&w)[i] = 0; float *Q = c.Q;
-  for (int i = 0; i < 36; i++) { w.ph[i] = Q[(i / 9) * 8 + 4] > 1 ? (u32)((i + 1) * 1640531527u) : 0; } w.h1 = rnd(); w.h2 = rnd(); w.rn = rnd();
+  for (int i = 0; i < 36; i++) { w.ph[i] = Q[(i / 9) * 8 + 4] > 1 ? U32((i + 1) * 1640531527u) : 0; } w.h1 = rnd(); w.h2 = rnd(); w.rn = rnd();
   for (int k = 0; k < 2; k++) if (((int)Q[k ? F2 : F1] == 5 || (int)Q[k ? F2 : F1] == 16)) for (float &x : comb_[&v - vs][k]) x = 0;
   v.gl = c.last >= 0 && Q[PGL] > 0 ? c.last - n : 0; c.last = n; if (Q[PMONO] > 0) for (V &o : vs) if (&o != &v && o.k == PRI && o.ch == v.ch) { o.bye = 1; o.tv = .01f; }
 }
@@ -497,12 +504,12 @@ static void pri(V &v, int o) {
       if (md == 5) { float a = ch * ch; for (int i = 0; i < m; i++) { float x = rnd(); w.ns += (x - w.ns) * .12f; y[i] = (w.ns * 2.2f * (1 - a) + x * a) * lv; } for (int i = 0; i < m; i++) L[i] += y[i]; if (st) for (int i = 0; i < m; i++) R[i] += y[i]; continue; }
       int wi = (int)wv; float fr = wv - wi, ix = ch * ch * 1.2f, rt = md == 2 ? 1 + ch * 7 : 1; const float *ta = wav(wi, f0 * (md == 1 ? 1 + ix * 7 : md == 3 ? 2 : rt)), *tz = fr > .02f ? wav(wi + 1 > 3 ? 3 : wi + 1, f0 * (md == 1 ? 1 + ix * 7 : md == 3 ? 2 : rt)) : ta;
       for (int i = 0; i < U; i++) {
-        float x = U > 1 ? 2.f * i / (U - 1) - 1 : 0, f = f0 * ex2((x * q[5] * .5f * mx(0, 1 + D[8] * 2) + (k - 1.5f) * .8f * (U > 1)) / 1200); u32 p = w.ph[k * 9 + i], in = (u32)(f * ISR * 4294967296.f);
+        float x = U > 1 ? 2.f * i / (U - 1) - 1 : 0, f = f0 * ex2((x * q[5] * .5f * mx(0, 1 + D[8] * 2) + (k - 1.5f) * .8f * (U > 1)) / 1200); u32 p = w.ph[k * 9 + i], in = U32(f * ISR * 4294967296.f);
         switch (md) {
           case 1: { float a = ix * 2147483648.f; for (int j = 0; j < m; j++) { u32 z = p + (u32)(int)(s01(p * 2) * a); y[j] = tb(ta, z) * (1 - fr) + tb(tz, z) * fr; p += in; } } break;
-          case 2: for (int j = 0; j < m; j++) { float h = p * 2.3283064e-10f, g = h * rt; u32 z = (u32)((g - (int)g) * 4294967040.f); y[j] = (tb(ta, z) * (1 - fr) + tb(tz, z) * fr) * (1 - h) * 1.35f; p += in; } break;
-          case 3: { u32 r = w.pr[k * 9 + i], ir = (u32)(f * (1 + ch * 5) * ISR * 4294967296.f); for (int j = 0; j < m; j++) { y[j] = (tb(ta, p) * (1 - fr) + tb(tz, p) * fr) * s01(r) * 1.4f; p += in; r += ir; } w.pr[k * 9 + i] = r; } break;
-          case 4: { float F = 250 * ex2(ch * 3.6f) / f; for (int j = 0; j < m; j++) { float h = p * 2.3283064e-10f, g = h * F, g2 = g * 2.7f, a = 1 - h; y[j] = (s01((u32)((g - (int)g) * 4294967040.f)) + .5f * s01((u32)((g2 - (int)g2) * 4294967040.f)) + .35f * tb(ta, p)) * a * a * 1.5f; p += in; } } break;
+          case 2: for (int j = 0; j < m; j++) { float h = p * 2.3283064e-10f, g = h * rt; u32 z = U32((g - (int)g) * 4294967040.f); y[j] = (tb(ta, z) * (1 - fr) + tb(tz, z) * fr) * (1 - h) * 1.35f; p += in; } break;
+          case 3: { u32 r = w.pr[k * 9 + i], ir = U32(f * (1 + ch * 5) * ISR * 4294967296.f); for (int j = 0; j < m; j++) { y[j] = (tb(ta, p) * (1 - fr) + tb(tz, p) * fr) * s01(r) * 1.4f; p += in; r += ir; } w.pr[k * 9 + i] = r; } break;
+          case 4: { float F = 250 * ex2(ch * 3.6f) / f; for (int j = 0; j < m; j++) { float h = p * 2.3283064e-10f, g = h * F, g2 = g * 2.7f, a = 1 - h; y[j] = (s01(U32((g - (int)g) * 4294967040.f)) + .5f * s01(U32((g2 - (int)g2) * 4294967040.f)) + .35f * tb(ta, p)) * a * a * 1.5f; p += in; } } break;
           default: if (ch > .01f) { for (int j = 0; j < m; j++) { u32 z = p + 1503238553u; y[j] = (tb(ta, p) - ch * tb(ta, z)) * (1 - fr) + (tb(tz, p) - ch * tb(tz, z)) * fr; p += in; } }
             else if (ta == tz) for (int j = 0; j < m; j++) { y[j] = tb(ta, p); p += in; }
             else for (int j = 0; j < m; j++) { y[j] = tb(ta, p) * (1 - fr) + tb(tz, p) * fr; p += in; }
@@ -547,7 +554,7 @@ IN u32 osc4(const Tb &t, u32 p, u32 in, int m, float *__restrict L, float *__res
 IN float tl(const Tb &t, u32 p) { u32 q = p >> t.sh, n = (q + 1) & t.mk; float r = (float)(p << t.bt) * 2.3283064e-10f, x = t.a[q] + (t.a[n] - t.a[q]) * r, y = t.b[q] + (t.b[n] - t.b[q]) * r; return x + (y - x) * t.fr; }
 static void marStart(V &v, Ch &c, float n) {
   W &w = ws[&v - vs]; for (u32 i = 0; i < sizeof(W) / 4; i++) ((int *)&w)[i] = 0; float *Q = c.Q;
-  for (int i = 0; i < 18; i++) w.ph[i] = Q[(i / 9) * 10 + 5] > 1 ? (u32)((i + 1) * 1640531527u) : 0; w.rn = rnd(); if ((int)Q[MFT] == 5 || (int)Q[MFT] == 16) for (float &x : comb_[&v - vs][0]) x = 0;
+  for (int i = 0; i < 18; i++) w.ph[i] = Q[(i / 9) * 10 + 5] > 1 ? U32((i + 1) * 1640531527u) : 0; w.rn = rnd(); if ((int)Q[MFT] == 5 || (int)Q[MFT] == 16) for (float &x : comb_[&v - vs][0]) x = 0;
   v.gl = c.last >= 0 && Q[MGL] > 0 ? c.last - n : 0; c.last = n; if (Q[MMO] > 0) for (V &o : vs) if (&o != &v && o.k == MAR && o.ch == v.ch) { o.bye = 1; o.tv = .01f; }
 }
 IN float lfo(const float *t, float p) { p = cl(p, 0, 1) * 63; int i = (int)p; if (i > 62) i = 62; return t[i] + (t[i + 1] - t[i]) * (p - i); }
@@ -570,25 +577,25 @@ static void mar(V &v, int o) {
     for (int k = 0; k < 2; k++) {
       const float *q = Q + k * 10; float lv0 = cl(q[7] + D[10 + k], 0, 1); if (!on[k] || lv0 < .003f) continue; int U = (int)q[5], wm = (int)q[2]; float a = wc[k], lv = lv0 * .7f / __builtin_sqrtf(U), sl = 1, dd = .5f; if (a < .004f) wm = 0;
       if (wm == 1) sl = 1 + 7 * a; else if (wm == 2) { dd = .5f - .46f * a; sl = .5f / dd; } else if (wm == 3) { dd = 1 - .94f * a; sl = 1 / dd; } else if (wm == 4) sl = 1 + a; else if (wm == 5) sl = 1 + 7 * a * a;
-      if (wm == 5) { int j2 = 1 - k; u32 p = w.ph[19 + k], in = (u32)(f0[j2] * ISR * 4294967296.f); if (mt[(int)Q[j2 * 10]]) { Tb t = tbl((int)Q[j2 * 10], ps[j2], f0[j2]); for (int j = 0; j < m; j++) { z[j] = tl(t, p); p += in; } } else for (int j = 0; j < m; j++) { z[j] = s01(p); p += in; } w.ph[19 + k] = p; float g = a * a * 1.6f; for (int j = 0; j < m; j++) { z[j] *= g; z[j] -= __builtin_floorf(z[j]); } }
+      if (wm == 5) { int j2 = 1 - k; u32 p = w.ph[19 + k], in = U32(f0[j2] * ISR * 4294967296.f); if (mt[(int)Q[j2 * 10]]) { Tb t = tbl((int)Q[j2 * 10], ps[j2], f0[j2]); for (int j = 0; j < m; j++) { z[j] = tl(t, p); p += in; } } else for (int j = 0; j < m; j++) { z[j] = s01(p); p += in; } w.ph[19 + k] = p; float g = a * a * 1.6f; for (int j = 0; j < m; j++) { z[j] *= g; z[j] -= __builtin_floorf(z[j]); } }
       Tb t = tbl((int)q[0], ps[k], f0[k] * sl); if (D[3 + k] == 0 && Q[MPW] == 0) { if (t.fr < .06f) t.fr = 0; else if (t.fr > .94f) { t.a = t.b; t.fr = 0; } }
       for (int i = 0; i < U; i++) {
-        float x = U > 1 ? 2.f * i / (U - 1) - 1 : 0, f = f0[k] * ex2(x * q[6] * .5f * mx(0, 1 + D[9] * 2) / 1200); u32 p = w.ph[k * 9 + i], in = (u32)(f * ISR * 4294967296.f); const float I32 = 2.3283064e-10f, F32 = 4294967040.f;
+        float x = U > 1 ? 2.f * i / (U - 1) - 1 : 0, f = f0[k] * ex2(x * q[6] * .5f * mx(0, 1 + D[9] * 2) / 1200); u32 p = w.ph[k * 9 + i], in = U32(f * ISR * 4294967296.f); const float I32 = 2.3283064e-10f, F32 = 4294967040.f;
         if (!wm && !(m & 3)) { float pn = st ? x * q[8] * (k ? -1 : 1) : 0; w.ph[k * 9 + i] = osc4(t, p, in, m, L, st ? R : nullptr, st ? lv * __builtin_sqrtf(1 - pn) : lv, lv * __builtin_sqrtf(1 + pn)); continue; }
         switch (wm) {
-          case 1: for (int j = 0; j < m; j++) { float h = p * I32, g = h * sl; y[j] = tl(t, (u32)((g - (int)g) * F32)) * mn(1, (1 - h) * 6); p += in; } break; // sync con cierre suave
-          case 2: { float ia = .5f / dd, ib = .5f / (1 - dd); for (int j = 0; j < m; j++) { float h = p * I32; y[j] = tl(t, (u32)((h < dd ? h * ia : .5f + (h - dd) * ib) * F32)); p += in; } } break;
-          case 3: for (int j = 0; j < m; j++) { float h = p * I32 * sl; y[j] = h < 1 ? tl(t, (u32)(h * F32)) : tl(t, 0); p += in; } break;
+          case 1: for (int j = 0; j < m; j++) { float h = p * I32, g = h * sl; y[j] = tl(t, U32((g - (int)g) * F32)) * mn(1, (1 - h) * 6); p += in; } break; // sync con cierre suave
+          case 2: { float ia = .5f / dd, ib = .5f / (1 - dd); for (int j = 0; j < m; j++) { float h = p * I32; y[j] = tl(t, U32((h < dd ? h * ia : .5f + (h - dd) * ib) * F32)); p += in; } } break;
+          case 3: for (int j = 0; j < m; j++) { float h = p * I32 * sl; y[j] = h < 1 ? tl(t, U32(h * F32)) : tl(t, 0); p += in; } break;
           case 4: for (int j = 0; j < m; j++) { u32 r = p < 2147483648u ? p * 2 : ~(p * 2); float u = tl(t, p); y[j] = u + (tl(t, r) - u) * a; p += in; } break;
-          case 5: for (int j = 0; j < m; j++) { y[j] = tl(t, p + (u32)(z[j] * F32)); p += in; } break;
-          case 6: { float N = 4 * ex2(6 * (1 - a)), iN = 1 / N; for (int j = 0; j < m; j++) { y[j] = tl(t, (u32)((int)(p * I32 * N) * iN * F32)); p += in; } } break;
+          case 5: for (int j = 0; j < m; j++) { y[j] = tl(t, p + U32(z[j] * F32)); p += in; } break;
+          case 6: { float N = 4 * ex2(6 * (1 - a)), iN = 1 / N; for (int j = 0; j < m; j++) { y[j] = tl(t, U32((int)(p * I32 * N) * iN * F32)); p += in; } } break;
           default: for (int j = 0; j < m; j++) { y[j] = tl(t, p); p += in; }
         }
         w.ph[k * 9 + i] = p;
         if (st) { float pn = x * q[8] * (k ? -1 : 1), g = lv * __builtin_sqrtf(1 - pn), h = lv * __builtin_sqrtf(1 + pn); for (int j = 0; j < m; j++) { L[j] += y[j] * g; R[j] += y[j] * h; } } else for (int j = 0; j < m; j++) L[j] += y[j] * lv;
       }
     }
-    if (Q[SBL] > .003f) { u32 p = w.ph[18], in = (u32)(base * ex2(Q[SBO] / 12) * ISR * 4294967296.f); float g = Q[SBL] * .6f; for (int j = 0; j < m; j++) { float x = s01(p) * g; L[j] += x; R[j] += x; p += in; } w.ph[18] = p; }
+    if (Q[SBL] > .003f) { u32 p = w.ph[18], in = U32(base * ex2(Q[SBO] / 12) * ISR * 4294967296.f); float g = Q[SBL] * .6f; for (int j = 0; j < m; j++) { float x = s01(p) * g; L[j] += x; R[j] += x; p += in; } w.ph[18] = p; }
     if (Q[NOL] > .003f) { float a = Q[NOC] * Q[NOC], g = Q[NOL] * .6f; for (int j = 0; j < m; j++) { float x = rnd(); w.ns += (x - w.ns) * .12f; x = (w.ns * 2.2f * (1 - a) + x * a) * g; L[j] += x; R[j] += x; } }
     { const float a = 60 * ISR; for (int i = 0; i < m; i++) { w.dl += (L[i] - w.dl) * a; L[i] -= w.dl; } if (st) for (int i = 0; i < m; i++) { w.dr += (R[i] - w.dr) * a; R[i] -= w.dr; } }
     if (ft) pf(ft, cl(Q[MCU] * ex2(Q[MEC] * w.e2 + D[2] * 5 + Q[MKT] * (v.n - 60) / 12), 30, 18000), cl(Q[MRE] + D[12], 0, 1), L, R, m, st, w.f1, comb_[id][0], w.cw, cl(Q[MFV] + D[13], 0, 1));
@@ -612,7 +619,7 @@ static void start(const Ev &e) {
   if (v.k == PRI) { priStart(v, *c, e.n); return; } if (v.k == MAR) { marStart(v, *c, e.n); return; }
   if (v.k == SYN) {
     float *P = c->P; v.u[0] = P[MIX] < .99f ? (int)P[U1] : 0; v.u[1] = P[MIX] > .01f ? (int)P[U2] : 0;
-    bool uni = P[U1] > 1 || P[U2] > 1; for (int i = 0; i < 14; i++) v.ph[i] = uni ? (u32)((i + 1) * 1640531527u) : 0;
+    bool uni = P[U1] > 1 || P[U2] > 1; for (int i = 0; i < 14; i++) v.ph[i] = uni ? U32((i + 1) * 1640531527u) : 0;
     v.amp = uni ? 1 : .7071f; v.fe = 1; v.gl = c->last >= 0 && P[GL] > 0 ? c->last - e.n : 0; c->last = e.n;
     if (P[MONO] > 0) for (V &o : vs) if (&o != &v && o.k == SYN && o.ch == e.ch) { o.bye = 1; o.tv = .01f; }
   } else if (v.k != CLK) {
@@ -638,7 +645,7 @@ static void syn(V &v, int o) {
       int u = v.u[k]; if (!u) continue; float mixg = (k ? P[MIX] : 1 - P[MIX]) / __builtin_sqrtf(u), f0 = base * ex2(P[O1 + k]); int w = (int)P[W1 + k];
       for (int i = 0; i < u; i++) {
         float x = u > 1 ? 2.f * i / (u - 1) - 1 : 0, ct = u > 1 ? x * P[DET] * .5f + (k ? 1.5f : -1.5f) : (k ? .5f : -.5f) * P[DET], f = f0 * ex2(ct / 1200), pn = u > 1 ? x * P[WID] * (k ? -1 : 1) : 0;
-        float gl = mixg * __builtin_sqrtf(1 - pn), gr = mixg * __builtin_sqrtf(1 + pn); u32 ph = v.ph[k * 7 + i], in = (u32)(f * ISR * 4294967296.f); const float *t = sinT;
+        float gl = mixg * __builtin_sqrtf(1 - pn), gr = mixg * __builtin_sqrtf(1 + pn); u32 ph = v.ph[k * 7 + i], in = U32(f * ISR * 4294967296.f); const float *t = sinT;
         if (w) { int mp = (int)__builtin_ceilf(lg2(2050 * f * ISR)); t = wt[w - 1][mp < 0 ? 0 : mp > 10 ? 10 : mp]; }
         for (int j = 0; j < m; j++) { u32 q = ph >> 21; float r = (ph & 0x1fffff) * 4.76837e-7f, y = t[q] + (t[q + 1] - t[q]) * r; oL[j] += y * gl; oR[j] += y * gr; ph += in; }
         v.ph[k * 7 + i] = ph;
