@@ -35,7 +35,7 @@ jobs:
           rc /nologo /dVNUM=%N% /dVTXT=\"%PULSO_V%\" /fo pulso.res pulso.rc || exit /b 1
           set W=nuget\Microsoft.Web.WebView2\build\native
           "C:\Program Files\LLVM\bin\clang-cl.exe" /nologo /std:c++17 /O2 /clang:-O3 /clang:-ffast-math /clang:-march=x86-64-v2 /MT /EHsc /utf-8 /I..\motor /c puente.cpp /Fopuente.obj || exit /b 1
-          cl /nologo /std:c++17 /O2 /MT /EHsc /W3 /utf-8 /I%W%\include pulso.cpp audio.cpp vstmotor.cpp puente.obj pulso.res /Fe:app\Pulso.exe /link /SUBSYSTEM:WINDOWS %W%\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib shlwapi.lib dwmapi.lib version.lib avrt.lib || exit /b 1
+          cl /nologo /std:c++17 /O2 /MT /EHsc /W3 /utf-8 /I%W%\include pulso.cpp inicio.cpp audio.cpp vstmotor.cpp puente.obj pulso.res /Fe:app\Pulso.exe /link /SUBSYSTEM:WINDOWS %W%\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib shlwapi.lib dwmapi.lib version.lib avrt.lib windowscodecs.lib uuid.lib || exit /b 1
           set V=vst3\public.sdk\source
           cl /nologo /std:c++17 /O2 /MT /EHsc /W1 /utf-8 /DRELEASE /DNDEBUG /DUNICODE /D_UNICODE /Ivst3 pulsovst.cpp %V%\vst\hosting\module.cpp %V%\vst\hosting\module_win32.cpp %V%\vst\hosting\hostclasses.cpp %V%\vst\hosting\pluginterfacesupport.cpp %V%\vst\hosting\plugprovider.cpp %V%\vst\hosting\connectionproxy.cpp %V%\vst\hosting\processdata.cpp %V%\vst\hosting\eventlist.cpp %V%\vst\hosting\parameterchanges.cpp %V%\vst\utility\stringconvert.cpp %V%\vst\vstinitiids.cpp %V%\common\memorystream.cpp %V%\common\commonstringconvert.cpp %V%\common\threadchecker_win32.cpp vst3\pluginterfaces\base\funknown.cpp vst3\pluginterfaces\base\coreiids.cpp vst3\pluginterfaces\base\ustring.cpp pulso.res /Foobj\ /Fe:app\PulsoVST.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib shlwapi.lib dwmapi.lib avrt.lib uuid.lib || exit /b 1
           copy ..\assets\*.* app\web\
@@ -120,11 +120,14 @@ jobs:
           mkdir 'C:\Musica\Mis plugins' -Force | Out-Null; Move-Item "$d\Surge XT Effects.vst3" 'C:\Musica\Mis plugins\'; mkdir 'C:\Program Files\VSTPlugins' -Force | Out-Null; Set-Content 'C:\Program Files\VSTPlugins\viejo.dll' 'x'
           Remove-Item "$env:LOCALAPPDATA\Pulso\plugins.txt", "$env:LOCALAPPDATA\Pulso\escaneo.txt", "$env:LOCALAPPDATA\Pulso\carpetas.txt" -ErrorAction SilentlyContinue
           Copy-Item windows\prueba_vst.js "$env:LOCALAPPDATA\Programs\Pulso\"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type 'using System.Runtime.InteropServices; public class M { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, int e); [DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, int e); }'
+          function Foto($n) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0, 0, 0, 0, $m.Size); $j = New-Object IO.MemoryStream; $m.Save($j, [Drawing.Imaging.ImageFormat]::Jpeg); $t = [Convert]::ToBase64String($j.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 8000) { Write-Host "$n $($t.Substring($k, [Math]::Min(8000, $t.Length - $k)))" } }
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList '--prueba-vst', "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
           for ($i = 0; $i -lt 1500 -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100
-            if (Test-Path prueba\foto.pide) { Remove-Item prueba\foto.pide; Start-Sleep 1; Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0, 0, 0, 0, $m.Size)
-              $j = New-Object IO.MemoryStream; $m.Save($j, [Drawing.Imaging.ImageFormat]::Jpeg); $t = [Convert]::ToBase64String($j.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 8000) { Write-Host "FOTO $($t.Substring($k, [Math]::Min(8000, $t.Length - $k)))" } } }
+            if ($i -eq 1) { Foto 'FOTI' }
+            if (Test-Path prueba\foto.pide) { Remove-Item prueba\foto.pide; Start-Sleep 1; [M]::SetCursorPos(343, 375); Start-Sleep -Milliseconds 300; [M]::mouse_event(2,0,0,0,0); for ($q = 0; $q -lt 12; $q++) { [M]::SetCursorPos(343 + $q * 2, 375); Start-Sleep -Milliseconds 40 }; [M]::mouse_event(4,0,0,0,0); Start-Sleep 1; [M]::SetCursorPos(366, 375); [M]::mouse_event(8,0,0,0,0); [M]::mouse_event(16,0,0,0,0); Start-Sleep 1; Foto 'FOTO'; [M]::keybd_event(0x1B,0,0,0); [M]::keybd_event(0x1B,0,2,0); Start-Sleep -Milliseconds 600; [M]::SetCursorPos(978,735); [M]::mouse_event(2,0,0,0,0); [M]::mouse_event(4,0,0,0,0); Start-Sleep 2; Foto 'FOTU' } }
           if (-not $p.HasExited) { $p.Kill(); Write-Host 'NO TERMINO' }
+          Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\Pulso\Render" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "busca render $($_.FullName) $($_.Length)" }
           if (Test-Path prueba\vst.txt) { Get-Content prueba\vst.txt }
           Get-Content "$env:LOCALAPPDATA\Pulso\plugins.txt"

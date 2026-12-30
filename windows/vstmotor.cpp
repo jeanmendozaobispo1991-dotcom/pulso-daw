@@ -85,8 +85,9 @@ static wstring revisar(const wstring &p) {
   return r.empty() ? L"X\tSe cerró al abrirlo\n" : r;
 }
 // revisa solo lo nuevo o lo que cambió; con "otra" da una segunda oportunidad a los que fallaron
+static wstring una; // con "probar otra vez": solo este archivo
 static bool procesar(const std::set<wstring> &f, Vieja &v, bool otra, bool callado) {
-  wstring nuevo; int n = 0; for (auto &p : f) { if (corta) return false; n++; wstring q = sello(p); auto z = v.find(p); if (z == v.end() || z->second.first != q || (otra && z->second.second[0] == L'X')) { aviso(L"v\tbusca\t" + std::to_wstring(n) + L"\t" + std::to_wstring(f.size()) + L"\t" + p); wstring r = revisar(p); if (corta) return false; v[p] = {q, r}; } nuevo += L"A\t" + p + L"\t" + q + L"\n" + v[p].second; }
+  wstring nuevo; int n = 0; for (auto &p : f) { if (corta) return false; n++; wstring q = sello(p); auto z = v.find(p); if (z == v.end() || z->second.first != q || (otra && z->second.second[0] == L'X' && (una.empty() || una == p))) { aviso(L"v\tbusca\t" + std::to_wstring(n) + L"\t" + std::to_wstring(f.size()) + L"\t" + p); wstring r = revisar(p); if (corta) return false; v[p] = {q, r}; } nuevo += L"A\t" + p + L"\t" + q + L"\n" + v[p].second; }
   int k = 0; wstring c = carpetaDe(FOLDERID_ProgramFiles), m = carpetaDe(FOLDERID_ProgramFilesCommon); for (auto &d : {c + L"\\VSTPlugins", c + L"\\VstPlugins64", c + L"\\Steinberg\\VSTPlugins", m + L"\\VST2", m + L"\\Steinberg\\VST2"}) k += contarVst2(d); if (k) nuevo += L"V\t" + std::to_wstring(k) + L"\n";
   if (callado && nuevo == leer(dat + L"\\plugins.txt")) return true; escribir(dat + L"\\plugins.txt", nuevo); aviso(L"v\tlista\n" + nuevo); return true;
 }
@@ -95,10 +96,10 @@ static void buscar(int modo) {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); wstring marca = dat + L"\\escaneo.txt"; if (GetFileAttributesW(marca.c_str()) == INVALID_FILE_ATTRIBUTES) modo = 2;
   Vieja v; wstring act; for (auto &l : lineas(leer(dat + L"\\plugins.txt"))) { if (!l.compare(0, 2, L"A\t")) { size_t t = l.find(L'\t', 2); act = l.substr(2, t - 2); v[act] = {l.substr(t + 1), L""}; } else if (l[0] != L'V' && !act.empty()) v[act].second += l + L"\n"; } for (auto i = v.begin(); i != v.end();) if (i->second.second.empty()) i = v.erase(i); else ++i;
   Lin car = lineas(leer(dat + L"\\carpetas.txt")); std::set<wstring> f; juntarArchivos(carpetaDe(FOLDERID_ProgramFilesCommon) + L"\\VST3", f); juntarArchivos(carpetaDe(FOLDERID_LocalAppData) + L"\\Programs\\Common\\VST3", f); for (auto &e : car) juntarArchivos(e, f);
-  if (procesar(f, v, modo == 2, modo < 0) && modo == 2) {
+  if (procesar(f, v, modo >= 2, modo < 0) && modo == 2) {
     Rastreo R; R.empezar(); auto nuevas = [&] { bool hay = false; for (auto &p : R.van()) if (!f.count(p)) { size_t k = p.rfind(L'\\'); if (k < 3) continue; wstring d = p.substr(0, k); if (std::find(car.begin(), car.end(), d) == car.end()) { car.push_back(d); escribir(dat + L"\\carpetas.txt", leer(dat + L"\\carpetas.txt") + d + L"\n"); } f.insert(p); hay = true; } if (hay) procesar(f, v, false, false); };
     while (R.sigue()) { Sleep(200); nuevas(); } nuevas(); if (!para && !corta) escribir(marca, L"1\n"); }
-  para = false; aviso(L"v\tfin"); buscando = false;
+  para = false; una.clear(); aviso(L"v\tfin"); buscando = false;
 }
 void vst_iniciar(HWND w, const wstring &p, const wstring &d, void (*f)(const wstring &)) { win = w; prog = p; dat = d; pag = f; pu_vst({evento, tocar, juntar, efecto}); }
 void vst_motor(double sr) { SRv = sr; }
@@ -112,7 +113,7 @@ static void carpeta() {
 }
 void vst_pagina(const wstring &s) {
   Lin a = partir(s.substr(2)); const wstring k = a[0]; if (k == L"buscar") return busca(a.size() > 1 ? _wtoi(a[1].c_str()) : 0); if (k == L"para") { para = true; return; } if (k == L"carpeta") return carpeta();
-  if (a.size() < 2) return; if (k == L"abrir" && a.size() > 3) return abrir(a); int i = _wtoi(a[1].c_str()); if (k == L"cerrar") return quitar(i);
+  if (a.size() < 2) return; if (k == L"probar") { if (!buscando) { una = a[1]; busca(3); } return; } if (k == L"abrir" && a.size() > 3) return abrir(a); int i = _wtoi(a[1].c_str()); if (k == L"cerrar") return quitar(i);
   Inst *I = i < 0 || i >= VMAX ? nullptr : ins[i].load(); if (!I) return; if (k == L"fuera") { I->c->fuera = a.size() > 2 && a[2] == L"1"; return; } // exportando: se espera al plugin lo que haga falta
   auto c = casas.find(I->ruta); if (c != casas.end()) mandar(c->second, s.substr(2)); // ventana, estado, lista, control
 }

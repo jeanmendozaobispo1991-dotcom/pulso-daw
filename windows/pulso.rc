@@ -1,5 +1,6 @@
 #include <windows.h>
 1 ICON "pulso.ico"
+2 RCDATA "inicio.png"
 1 24 "pulso.manifest"
 VS_VERSION_INFO VERSIONINFO FILEVERSION VNUM PRODUCTVERSION VNUM
 BEGIN BLOCK "StringFileInfo" BEGIN BLOCK "0C0A04B0" BEGIN
