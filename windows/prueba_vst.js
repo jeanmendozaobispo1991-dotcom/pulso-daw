@@ -1,5 +1,5 @@
 (async()=>{const T=__t,V=T.VS,w=ms=>new Promise(r=>setTimeout(r,ms)),o={},paso=k=>{o.paso=k};
-try{const t0=performance.now();T.PN.ok&&await T.PN.ok;V.di('buscar',1);while(!V.pr&&performance.now()-t0<9e4)await w(100);o.busca=+((performance.now()-t0)/1e3).toFixed(1);o.lista=V.l.map(z=>[z.n,z.v,z.i,z.c].join('|'));o.mal=V.mal;
+try{const t0=performance.now();T.PN.ok&&await T.PN.ok;while((!V.pr||V.busca||V.l.length<2)&&performance.now()-t0<12e4)await w(100);o.rutas=V.l.map(z=>z.f);o.v2=V.v2;o.busca=+((performance.now()-t0)/1e3).toFixed(1);o.lista=V.l.map(z=>[z.n,z.v,z.i,z.c].join('|'));o.mal=V.mal;
 const zi=V.l.find(z=>z.i&&/surge/i.test(z.n))||V.l.find(z=>z.i),ze=V.l.find(z=>!z.i);paso('instrumento');V.pone(zi);const q=T.S.ch.at(-1);await V.lista();let I=V.m.get(q.p.id);o.inst=[I&&I.ok,I&&I.mal,I&&I.lat,I&&I.sl];
 const niv=async(n=60)=>{const e=T.eng,c=e.ci.get(q.id);let m=0;e.hit(q,n,e.x.currentTime+.1,.9,.8);e.hit(q,n+7,e.x.currentTime+.1,.9,.8);for(let i=0;i<40;i++){await w(30);m=Math.max(m,e.pk[c])}return+m.toFixed(4)};
 await w(1500);o.nivel=await niv();paso('ventana');V.abre(q.p,'prueba');await w(5000);o.ventana=I.v;V.di('controles',I.i);await w(700);o.controles=I.c&&I.c.length;o.muestra=I.c&&I.c.slice(0,14).map(c=>c[1]+'='+c[2]);V.di('foto');await w(2500);

@@ -117,6 +117,8 @@ jobs:
           $d = 'C:\Program Files\Common Files\VST3'; mkdir $d -Force | Out-Null
           Get-ChildItem s -Recurse -Filter *.vst3 | Where-Object { $_.FullName -notmatch '\.vst3\\' } | ForEach-Object { Write-Host $_.FullName; Copy-Item $_.FullName $d -Recurse -Force }
           Set-Content "$d\Roto.vst3" 'esto no es un plugin'
+          mkdir 'C:\Musica\Mis plugins' -Force | Out-Null; Move-Item "$d\Surge XT Effects.vst3" 'C:\Musica\Mis plugins\'; mkdir 'C:\Program Files\VSTPlugins' -Force | Out-Null; Set-Content 'C:\Program Files\VSTPlugins\viejo.dll' 'x'
+          Remove-Item "$env:LOCALAPPDATA\Pulso\plugins.txt", "$env:LOCALAPPDATA\Pulso\escaneo.txt", "$env:LOCALAPPDATA\Pulso\carpetas.txt" -ErrorAction SilentlyContinue
           Copy-Item windows\prueba_vst.js "$env:LOCALAPPDATA\Programs\Pulso\"
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList '--prueba-vst', "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
           for ($i = 0; $i -lt 1500 -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100

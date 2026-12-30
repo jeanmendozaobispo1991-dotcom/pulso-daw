@@ -15,7 +15,7 @@ struct Inst { Caja *c = nullptr; HANDLE map = nullptr, ida = nullptr, vuelta = n
 struct Casa { HANDLE proc = nullptr, espera = nullptr; HWND w = nullptr; DWORD pid = 0; std::vector<wstring> cola; }; // un proceso por archivo de plugin
 static std::atomic<Inst *> ins[VMAX]; static std::map<wstring, Casa> casas; static HWND win; static wstring prog, dat; static void (*pag)(const wstring &); static double SRv = 48000; static int nom = 0; static std::atomic<uint32_t> tarde{0};
 static std::vector<std::pair<ULONGLONG, Inst *>> tumba; // se liberan un rato después de que el audio dejó de usarlas
-static std::mutex mb; static std::vector<wstring> avisos; static std::atomic<bool> buscando{false}, corta{false}; static std::thread hb;
+static std::mutex mb; static std::vector<wstring> avisos; static std::atomic<bool> buscando{false}, corta{false}, para{false}; static std::thread hb;
 
 static Lin partir(const wstring &s, size_t max = 99) { Lin r; size_t i = 0; while (r.size() + 1 < max) { size_t j = s.find(L'\t', i); if (j == wstring::npos) break; r.push_back(s.substr(i, j - i)); i = j + 1; } r.push_back(s.substr(i)); return r; }
 
@@ -48,32 +48,55 @@ static void abrir(const Lin &a) { // abrir, número, ruta, clase, estado
 }
 
 // ---- búsqueda: cada archivo se revisa en un proceso aparte; si falla, no afecta a Pulso ----
-static void juntarArchivos(const wstring &d, std::set<wstring> &o, int hondo = 0) { WIN32_FIND_DATAW f; HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return; do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (n.size() > 5 && !_wcsicmp(n.c_str() + n.size() - 5, L".vst3")) o.insert(d + L"\\" + n); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && hondo < 6) juntarArchivos(d + L"\\" + n, o, hondo + 1); } while (FindNextFileW(h, &f)); FindClose(h); }
+// recorre una carpeta. En la búsqueda por toda la PC se saltan las de Windows, las temporales y las descargas: ahí no se instalan plugins
+static ULONGLONG tAviso; static void aviso(const wstring &s);
+static bool saltar(const wstring &n) { for (const wchar_t *x : {L"Windows", L"Windows.old", L"$Recycle.Bin", L"System Volume Information", L"Recovery", L"$WinREAgent", L"Temp", L"Package Cache", L"WindowsApps", L"node_modules", L"Downloads", L"Descargas", L"INetCache", L"WinSxS"}) if (!_wcsicmp(n.c_str(), x)) return true; return false; }
+static void juntarArchivos(const wstring &d, std::set<wstring> &o, int hondo = 0, bool toda = false) {
+  if (corta || (toda && para)) return; if (toda && GetTickCount64() - tAviso > 250) { tAviso = GetTickCount64(); aviso(L"v\tmira\t" + d); }
+  WIN32_FIND_DATAW f; HANDLE h = FindFirstFileExW((d + L"\\*").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH); if (h == INVALID_HANDLE_VALUE) return;
+  do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (n.size() > 5 && !_wcsicmp(n.c_str() + n.size() - 5, L".vst3")) o.insert(d + L"\\" + n); else if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(toda && ((f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || saltar(n))) && hondo < (toda ? 14 : 6)) juntarArchivos(d + L"\\" + n, o, hondo + 1, toda); } while (FindNextFileW(h, &f)); FindClose(h); }
+static int contarVst2(const wstring &d, int hondo = 0) { int k = 0; WIN32_FIND_DATAW f; HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) return 0; do { wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (hondo < 4) k += contarVst2(d + L"\\" + n, hondo + 1); } else if (n.size() > 4 && !_wcsicmp(n.c_str() + n.size() - 4, L".dll")) k++; } while (FindNextFileW(h, &f)); FindClose(h); return k; }
 static wstring leer(const wstring &p) { FILE *f = nullptr; if (_wfopen_s(&f, p.c_str(), L"rb") || !f) return L""; std::string s; char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f))) s.append(b, n); fclose(f); int k = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0); wstring w(k, 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], k); return w; }
 static void escribir(const wstring &p, const wstring &w) { int k = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr); std::string s(k, 0); WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], k, nullptr, nullptr); FILE *f = nullptr; if (!_wfopen_s(&f, p.c_str(), L"wb") && f) { fwrite(s.data(), 1, s.size(), f); fclose(f); } }
 static wstring sello(const wstring &p) { WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a)) return L"0"; wchar_t b[64]; swprintf(b, 64, L"%08lx%08lx.%lu", a.ftLastWriteTime.dwHighDateTime, a.ftLastWriteTime.dwLowDateTime, a.nFileSizeLow); return b; }
 static void aviso(const wstring &s) { { std::lock_guard<std::mutex> l(mb); avisos.push_back(s); } PostMessageW(win, WM_VST, 2, 0); }
 static wstring carpetaDe(REFKNOWNFOLDERID id) { PWSTR p = nullptr; wstring r; if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p; CoTaskMemFree(p); return r; }
-// la lista guardada: por cada archivo una línea "A ruta sello estado" y debajo una "C ..." por plugin
-static void buscar(Lin extra, bool todo) {
-  std::map<wstring, std::pair<wstring, wstring>> viejo; wstring s = leer(dat + L"\\plugins.txt"), act, val; auto guarda = [&] { if (!act.empty()) { size_t t = act.find(L'\t'); viejo[act.substr(0, t)] = {act.substr(t + 1), val}; } act = val = L""; }; size_t i = 0; while (i < s.size()) { size_t j = s.find(L'\n', i); if (j == wstring::npos) j = s.size(); wstring l = s.substr(i, j - i); i = j + 1; if (l.compare(0, 2, L"A\t") == 0) { guarda(); act = l.substr(2); } else if (l.size()) val += l + L"\n"; } guarda();
-  std::set<wstring> f; juntarArchivos(carpetaDe(FOLDERID_ProgramFilesCommon) + L"\\VST3", f); juntarArchivos(carpetaDe(FOLDERID_LocalAppData) + L"\\Programs\\Common\\VST3", f); for (auto &e : extra) if (!e.empty()) juntarArchivos(e, f);
-  wstring nuevo; int n = 0; for (auto &p : f) { if (corta) return; n++; wstring q = sello(p), r; auto v = viejo.find(p); if (!todo && v != viejo.end() && v->second.first == q) r = v->second.second; else {
-      aviso(L"v\tbusca\t" + std::to_wstring(n) + L"\t" + std::to_wstring(f.size()) + L"\t" + p); wstring sal = dat + L"\\revision.txt"; DeleteFileW(sal.c_str()); wstring l = L"\"" + prog + L"\\PulsoVST.exe\" --revisar \"" + p + L"\" \"" + sal + L"\""; STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{}; std::vector<wchar_t> b(l.begin(), l.end()); b.push_back(0);
-      if (CreateProcessW(nullptr, b.data(), nullptr, nullptr, FALSE, BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) { DWORD w = WAIT_TIMEOUT; for (int t = 0; t < 600 && !corta && w == WAIT_TIMEOUT; t++) w = WaitForSingleObject(pi.hProcess, 100); if (w != WAIT_OBJECT_0) { TerminateProcess(pi.hProcess, 9); r = L"X\tNo respondió\n"; } else r = leer(sal); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); } if (r.empty()) r = L"X\tSe cerró al abrirlo\n"; }
-    nuevo += L"A\t" + p + L"\t" + q + L"\n" + r; }
-  escribir(dat + L"\\plugins.txt", nuevo); aviso(L"v\tlista\n" + nuevo); buscando = false;
+// la lista guardada: por cada archivo una línea "A ruta sello" y debajo una "C ..." por plugin, o "X motivo"
+typedef std::map<wstring, std::pair<wstring, wstring>> Vieja;
+static Lin lineas(const wstring &s) { Lin l; size_t i = 0; while (i < s.size()) { size_t j = s.find(L'\n', i); if (j == wstring::npos) j = s.size(); if (j > i) l.push_back(s.substr(i, j - i)); i = j + 1; } return l; }
+static wstring revisar(const wstring &p) {
+  wstring r, sal = dat + L"\\revision.txt"; DeleteFileW(sal.c_str()); wstring l = L"\"" + prog + L"\\PulsoVST.exe\" --revisar \"" + p + L"\" \"" + sal + L"\""; STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{}; std::vector<wchar_t> b(l.begin(), l.end()); b.push_back(0);
+  if (CreateProcessW(nullptr, b.data(), nullptr, nullptr, FALSE, BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) { DWORD w = WAIT_TIMEOUT; for (int t = 0; t < 600 && !corta && w == WAIT_TIMEOUT; t++) w = WaitForSingleObject(pi.hProcess, 100); if (w != WAIT_OBJECT_0) { TerminateProcess(pi.hProcess, 9); r = L"X\tNo respondió\n"; } else r = leer(sal); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+  return r.empty() ? L"X\tSe cerró al abrirlo\n" : r;
+}
+// revisa solo lo nuevo o lo que cambió; con "otra" da una segunda oportunidad a los que fallaron
+static bool procesar(const std::set<wstring> &f, Vieja &v, bool otra, bool callado) {
+  wstring nuevo; int n = 0; for (auto &p : f) { if (corta) return false; n++; wstring q = sello(p); auto z = v.find(p); if (z == v.end() || z->second.first != q || (otra && z->second.second[0] == L'X')) { aviso(L"v\tbusca\t" + std::to_wstring(n) + L"\t" + std::to_wstring(f.size()) + L"\t" + p); wstring r = revisar(p); if (corta) return false; v[p] = {q, r}; } nuevo += L"A\t" + p + L"\t" + q + L"\n" + v[p].second; }
+  int k = 0; wstring c = carpetaDe(FOLDERID_ProgramFiles), m = carpetaDe(FOLDERID_ProgramFilesCommon); for (auto &d : {c + L"\\VSTPlugins", c + L"\\VstPlugins64", c + L"\\Steinberg\\VSTPlugins", m + L"\\VST2", m + L"\\Steinberg\\VST2"}) k += contarVst2(d); if (k) nuevo += L"V\t" + std::to_wstring(k) + L"\n";
+  if (callado && nuevo == leer(dat + L"\\plugins.txt")) return true; escribir(dat + L"\\plugins.txt", nuevo); aviso(L"v\tlista\n" + nuevo); return true;
+}
+// modo -1: al volver a Pulso, en silencio; 0: normal; 2: toda la PC. La primera vez siempre es toda la PC
+static void buscar(int modo) {
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); wstring marca = dat + L"\\escaneo.txt"; if (GetFileAttributesW(marca.c_str()) == INVALID_FILE_ATTRIBUTES) modo = 2;
+  Vieja v; wstring act; for (auto &l : lineas(leer(dat + L"\\plugins.txt"))) { if (!l.compare(0, 2, L"A\t")) { size_t t = l.find(L'\t', 2); act = l.substr(2, t - 2); v[act] = {l.substr(t + 1), L""}; } else if (l[0] != L'V' && !act.empty()) v[act].second += l + L"\n"; } for (auto i = v.begin(); i != v.end();) if (i->second.second.empty()) i = v.erase(i); else ++i;
+  Lin car = lineas(leer(dat + L"\\carpetas.txt")); std::set<wstring> f; juntarArchivos(carpetaDe(FOLDERID_ProgramFilesCommon) + L"\\VST3", f); juntarArchivos(carpetaDe(FOLDERID_LocalAppData) + L"\\Programs\\Common\\VST3", f); for (auto &e : car) juntarArchivos(e, f);
+  if (procesar(f, v, modo == 2, modo < 0) && modo == 2) {
+    std::set<wstring> g; wchar_t u[256]; DWORD n = GetLogicalDriveStringsW(255, u); for (wchar_t *p = u; p < u + n && *p; p += wcslen(p) + 1) if (GetDriveTypeW(p) == DRIVE_FIXED) juntarArchivos(wstring(p, 2), g, 0, true);
+    if (!corta) { wstring mas; std::set<wstring> pad; for (auto &p : g) if (!f.count(p)) { wstring d = p.substr(0, p.rfind(L'\\')); if (d.size() > 3) { pad.insert(d); f.insert(p); } } for (auto &d : pad) mas += d + L"\n"; if (!mas.empty()) { escribir(dat + L"\\carpetas.txt", leer(dat + L"\\carpetas.txt") + mas); procesar(f, v, false, false); } if (!para) escribir(marca, L"1\n"); } }
+  para = false; aviso(L"v\tfin"); buscando = false;
 }
 void vst_iniciar(HWND w, const wstring &p, const wstring &d, void (*f)(const wstring &)) { win = w; prog = p; dat = d; pag = f; pu_vst({evento, tocar, juntar, efecto}); }
 void vst_motor(double sr) { SRv = sr; }
 
-static void busca(bool todo) { if (buscando.exchange(true)) return; if (hb.joinable()) hb.join(); hb = std::thread(buscar, [] { Lin l; wstring s = leer(dat + L"\\carpetas.txt"); size_t i = 0; while (i < s.size()) { size_t j = s.find(L'\n', i); if (j == wstring::npos) j = s.size(); l.push_back(s.substr(i, j - i)); i = j + 1; } return l; }(), todo); }
+static ULONGLONG ultima = 0;
+static void busca(int modo) { if (buscando.exchange(true)) return; if (hb.joinable()) hb.join(); ultima = GetTickCount64(); hb = std::thread(buscar, modo); }
+void vst_volver() { if (ultima && GetTickCount64() - ultima > 10000) busca(-1); } // quizá instaló un plugin mientras tanto
 static void carpeta() {
   IFileOpenDialog *d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return; DWORD o; d->GetOptions(&o); d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM); d->SetTitle(L"Carpeta con plugins VST3");
-  IShellItem *i = nullptr; if (SUCCEEDED(d->Show(win)) && SUCCEEDED(d->GetResult(&i))) { PWSTR p = nullptr; if (SUCCEEDED(i->GetDisplayName(SIGDN_FILESYSPATH, &p))) { wstring s = leer(dat + L"\\carpetas.txt"); if ((L"\n" + s).find(L"\n" + wstring(p) + L"\n") == wstring::npos) escribir(dat + L"\\carpetas.txt", s + p + L"\n"); CoTaskMemFree(p); busca(false); } i->Release(); } d->Release();
+  IShellItem *i = nullptr; if (SUCCEEDED(d->Show(win)) && SUCCEEDED(d->GetResult(&i))) { PWSTR p = nullptr; if (SUCCEEDED(i->GetDisplayName(SIGDN_FILESYSPATH, &p))) { wstring s = leer(dat + L"\\carpetas.txt"); if ((L"\n" + s).find(L"\n" + wstring(p) + L"\n") == wstring::npos) escribir(dat + L"\\carpetas.txt", s + p + L"\n"); CoTaskMemFree(p); busca(0); } i->Release(); } d->Release();
 }
 void vst_pagina(const wstring &s) {
-  Lin a = partir(s.substr(2)); const wstring k = a[0]; if (k == L"buscar") return busca(a.size() > 1 && a[1] == L"1"); if (k == L"carpeta") return carpeta();
+  Lin a = partir(s.substr(2)); const wstring k = a[0]; if (k == L"buscar") return busca(a.size() > 1 ? _wtoi(a[1].c_str()) : 0); if (k == L"para") { para = true; return; } if (k == L"carpeta") return carpeta();
   if (a.size() < 2) return; if (k == L"abrir" && a.size() > 3) return abrir(a); int i = _wtoi(a[1].c_str()); if (k == L"cerrar") return quitar(i);
   Inst *I = i < 0 || i >= VMAX ? nullptr : ins[i].load(); if (!I) return; if (k == L"fuera") { I->c->fuera = a.size() > 2 && a[2] == L"1"; return; } // exportando: se espera al plugin lo que haga falta
   auto c = casas.find(I->ruta); if (c != casas.end()) mandar(c->second, s.substr(2)); // ventana, estado, lista, control
