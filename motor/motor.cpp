@@ -771,6 +771,7 @@ EX float *chL(int c) { return C[c].L; }
 EX float *chR(int c) { return C[c].R; }
 EX int chU(int c) { return C[c].used; }
 EX void cut(int c) { for (V &v : vs) if (v.k == CLP && v.ch == c) { v.bye = 1; v.tv = .012f; } for (int i = 0; i < evn; i++) if (ev[i].k == CLP && ev[i].ch == c) ev[i].on = 0; }
+static int raw_ = 0; EX void raw(int v) { raw_ = v; }
 EX void hush() { evn = rn = btOn = btW = sdn = 0; for (V &v : vs) if (v.k) { v.bye = 1; v.tv = .012f; } }
 // ---------- espectro ----------
 // Mide hasta dos canales a la vez con un banco de filtros por octava. Solo trabaja con la pantalla abierta.
@@ -886,12 +887,12 @@ EX void process(double t0) {
     if (i == spCh[0] && spAt < 0) spTap(0, c.L, c.R); if (i == spCh[1]) spTap(1, c.L, c.R);
   }
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
-  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV || M.fx[lf].type == SPEC)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
-  float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
+  static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV || M.fx[lf].type == SPEC)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = raw_ || lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
+  float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap && !raw_ ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   vis = scopeCh == MASTER; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; }
   for (int f = 0; f < M.nfx; f++) if (M.fx[f].on && M.fx[f].type == SPEC) { if (spCh[0] == MASTER && spAt == f) spTap(0, M.L, M.R); } else if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);
   if (!cap) comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
-  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
+  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (raw_) {} else if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
   if (spCh[0] == MASTER && spAt < 0) spTap(0, oL, oR); if (spCh[1] == MASTER) spTap(1, oL, oR);
   spEnd(); scopeW = (scopeW + B) & 4095;
   M.peak = mx(M.peak, pk);
