@@ -55,11 +55,11 @@ enum { SYN = 1, SMP, CLP, CLK, PRI, PNO, MAR };
 struct V {
   int k, ch, id, st, u[2], hat, rel, bye; double t, tr, off; u32 age;
   float n, v, e, kg, gl, fe, lf, tv, drv0; u32 ph[14]; float l1, l2, r1, r2, amp;
-  int sl; double pos, inc, end; float fi, fo; float nd, ki; // slide: cuánto cambia el tono en este bloque y el paso por muestra
+  int sl; double pos, inc, end; float fi, fo; float nd, ki, fa, fb; double p0; // slide: cuánto cambia el tono en este bloque y el paso por muestra
 };
 static V vs_[VN]; static int nv = 64; // voces a la vez: 64 en el celular, 256 en la PC
 static struct { V *begin() { return vs_; } V *end() { return vs_ + nv; } operator V *() { return vs_; } } vs; EX void voz(int n) { nv = n < 8 ? 8 : n > VN ? VN : n; } static u32 ages = 0;
-struct Ev { double t; int k, ch, sl, id, fl; float n, v, d, o; int on; };
+struct Ev { double t; int k, ch, sl, id, fl; float n, v, d, o; int on; float fa, fb, fp; };
 static Ev ev[EN]; static int evn = 0;
 
 // ---------- plugins externos (solo PC) ----------
@@ -652,7 +652,7 @@ static void start(const Ev &e) {
     Slot &s = SL[e.sl]; if (!s.d) { v.k = 0; return; }
     v.inc = s.sr * ISR * ex2(e.n / 12); v.pos = e.o * s.sr; v.end = e.k == CLP && e.d > 0 ? mn(s.n, (float)(v.pos + e.d * s.sr)) : s.n; v.hat = e.fl == 2; v.amp = s.ch > 1 ? 1 : .7071f; bool h = e.k == SMP && e.fl < 4;
     v.fi = e.k == CLP ? e.fl == 8 && e.o == 0 ? .0003f : .004f : h ? .0002f : .0015f; v.fo = h ? 0 : .004f;
-    if (e.k == CLP) v.u[1] = e.fl;
+    v.fa = v.fb = 0; if (e.k == CLP) { v.u[1] = e.fl; if (e.fa > 0) v.fa = 1 / (e.fa * s.sr); if (e.fb > 0) v.fb = 1 / (e.fb * s.sr); v.p0 = v.pos - e.fp * s.sr; }
     if (v.pos >= v.end) v.k = 0;
     if (e.k == PNO) { v.fi = mx(.0008f, c->Q[3]); v.fo = .01f; v.u[0] = e.fl; for (V &o : vs) if (&o != &v && o.k == PNO && o.ch == v.ch && o.u[0] == e.fl && !o.bye) { o.bye = 1; o.tv = .06f; } } // repetir una tecla apaga la anterior
   }
@@ -696,7 +696,7 @@ static void smp(V &v, int o) {
   for (; o < B; o++) {
     int i = (int)v.pos; if (i >= N) { v.k = 0; return; } float r = v.pos - i, y[2];
     for (int h = 0; h <= C2; h++) { const short *q = d + h; int S = s.ch; float m1 = q[(i ? i - 1 : 0) * S], p0 = q[i * S], p1 = i + 1 < N ? q[(i + 1) * S] : 0, p2 = i + 2 < N ? q[(i + 2) * S] : 0, k1 = (p1 - m1) * .5f, k2 = m1 - 2.5f * p0 + 2 * p1 - .5f * p2, k3 = (p2 - m1) * .5f + 1.5f * (p0 - p1); y[h] = ((k3 * r + k2) * r + k1) * r + p0; }
-    v.e = mn(1, v.e + fi); v.kg *= kb; float g = a * v.e * v.kg; if (fo) g *= mn(1, (N - (float)v.pos) * fo);
+    v.e = mn(1, v.e + fi); v.kg *= kb; float g = a * v.e * v.kg; if (fo) g *= mn(1, (N - (float)v.pos) * fo); if (v.fa > 0) g *= mn(1, mx(0, (float)(v.pos - v.p0) * v.fa)); if (v.fb > 0) g *= mn(1, (float)(v.end - v.pos) * v.fb);
     c.L[o] += y[0] * g; c.R[o] += y[C2] * g; v.pos += v.inc; v.inc += v.inc * v.ki;
   }
   if (v.kg < 1e-4f) v.k = 0;
@@ -797,7 +797,9 @@ static void smooth(Ch &c) {
 static float oL[B], oR[B], kl[B], cs[16], cm[1024]; static u32 cw = 0;
 EX float *outL() { return oL; }
 EX float *outR() { return oR; }
-EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1}; return 1; }
+EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1, 0, 0, 0}; return 1; }
+// va justo después del bloque al que pertenece; p: cuánto del bloque ya pasó al empezar
+EX void fade(float a, float b, float p) { if (evn && ev[evn - 1].k == CLP) { Ev &e = ev[evn - 1]; e.fa = a; e.fb = b; e.fp = p; } }
 EX void noteOff(int id, double t) { for (V &v : vs) if ((v.k == SYN || v.k == PRI || v.k == PNO || v.k == MAR || v.k == 8) && v.id == id) v.tr = t < v.t + .01 ? v.t + .01 : t; for (int i = 0; i < evn; i++) if (ev[i].id == id) ev[i].d = mx(.01f, t - ev[i].t); }
 // canales convertidos en audio: leer el sonido de un canal y cortar su audio cuando vuelve en vivo
 EX float *chL(int c) { return C[c].L; }

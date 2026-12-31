@@ -57,6 +57,7 @@ struct Huesped {
   void msg(const Val &m) {
     const std::string &k = m.a[0].s; auto N = [&](int i) { return i + 1 < m.len() ? m.a[i + 1].d : 0; }; auto I = [&](int i) { return (int)N(i); }; auto F = [&](int i) { return (float)N(i); }; auto V = [&](int i) -> const Val & { static Val nada; return i + 1 < m.len() ? m.a[i + 1] : nada; };
     if (k == "ev") post(I(0), I(1), I(2), I(3), I(4), N(5), F(6), F(7), F(8), F(9));
+    else if (k == "fd") fade(F(0), F(1), F(2));
     else if (k == "off") noteOff(I(0), N(1));
     else if (k == "ra" && I(3) == 5) { const int o = I(4), id = (int)(uint32_t)(int64_t)N(5); if (F(6) == F(7)) post(10, 0, o, id, 0, N(0), F(6), 0, 0, 0); else for (int q = 0; q < 4; q++) post(10, 0, o, id, 0, N(0) + N(1) * q / 4, F(6) + (F(7) - F(6)) * (q + 1) / 4, 0, 0, 0); } // automatización de un plugin
     else if (k == "ra") ramp(N(0), F(1), I(2), I(3), I(4), I(5), F(6), F(7));
