@@ -153,17 +153,27 @@ struct Plug : IComponentHandler, IComponentHandler3, IPlugFrame {
   std::vector<uint8_t> sacar() { std::vector<uint8_t> o; auto add = [&](MemoryStream &m) { uint32_t k = (uint32_t)m.getSize(); o.insert(o.end(), (uint8_t *)&k, (uint8_t *)&k + 4); o.insert(o.end(), (uint8_t *)m.getData(), (uint8_t *)m.getData() + k); }; MemoryStream a, b; co->getState(&a); if (ed) ed->getState(&b); add(a); add(b); return o; }
   void poner(std::vector<uint8_t> v) { uint32_t a = 0, b = 0; if (v.size() < 4) return; memcpy(&a, v.data(), 4); if (v.size() - 4 < a) return; MemoryStream s(v.data() + 4, a); co->setState(&s); if (ed) { s.seek(0, IBStream::kIBSeekSet, nullptr); ed->setComponentState(&s); } size_t i = 4 + (size_t)a; if (v.size() >= i + 4) { memcpy(&b, &v[i], 4); if (b && v.size() - i - 4 >= b && ed) { MemoryStream q(&v[i + 4], b); ed->setState(&q); } } }
   // ---- ventana ----
-  double sello = 0; std::vector<RECT> hueco;
+  double sello = 0; std::vector<RECT> hueco; RECT orla{};
   void frente() { sello = ahora(); recorta(); decir(L"frente\t" + id()); }
   // lo que tapa una ventana de Pulso tocada después se quita de esta: se ve detrás, y tocarla la trae de vuelta
   void recorta() {
     if (!w) return; RECT q; GetWindowRect(w, &q); POINT o{0, 0}; std::vector<RECT> v; if (!IsIconic(pulso) && ClientToScreen(pulso, &o)) for (auto &t : tapas) if (t.t > sello) { RECT a = t.r, b; OffsetRect(&a, o.x, o.y); if (IntersectRect(&b, &a, &q)) { OffsetRect(&b, -q.left, -q.top); v.push_back(b); } }
-    if (v.size() == hueco.size() && (v.empty() || !memcmp(v.data(), hueco.data(), v.size() * sizeof(RECT)))) return; hueco = v; HRGN g = nullptr; if (v.size()) { g = CreateRectRgn(0, 0, q.right - q.left, q.bottom - q.top); for (auto &b : v) { HRGN z = CreateRectRgnIndirect(&b); CombineRgn(g, g, z, RGN_DIFF); DeleteObject(z); } }
-    SetWindowRgn(w, g, TRUE); if (!g) SetWindowPos(w, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (v.size() == hueco.size() && (v.empty() || !memcmp(v.data(), hueco.data(), v.size() * sizeof(RECT)))) return;
+    if (hueco.empty()) { RECT e = q; DwmGetWindowAttribute(w, 9, &e, sizeof e); orla = {e.left - q.left, e.top - q.top, q.right - e.right, q.bottom - e.bottom}; } bool cambia = hueco.empty() != v.empty(); hueco = v; HRGN g = nullptr; if (v.size()) { g = CreateRectRgn(orla.left, orla.top, q.right - q.left - orla.right, q.bottom - q.top - orla.bottom); for (auto &b : v) { HRGN z = CreateRectRgnIndirect(&b); CombineRgn(g, g, z, RGN_DIFF); DeleteObject(z); } }
+    SetWindowRgn(w, g, TRUE); if (cambia) SetWindowPos(w, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | (cambia ? RDW_ALLCHILDREN : 0));
+  }
+  // recortada, Windows deja de dibujar el marco: se pinta aquí con el mismo aspecto
+  void marco() {
+    HDC d = GetWindowDC(w); if (!d) return; RECT q, c; GetWindowRect(w, &q); GetClientRect(w, &c); POINT o{0, 0}; ClientToScreen(w, &o); int x = o.x - q.left, y = o.y - q.top, W = q.right - q.left, H = q.bottom - q.top; ExcludeClipRect(d, x, y, x + c.right, y + c.bottom);
+    RECT t{0, 0, W, H}; HBRUSH b = CreateSolidBrush(RGB(42, 41, 48)); FillRect(d, &t, b); DeleteObject(b); int al = y - orla.top, lado = MulDiv(16, GetDpiForWindow(w), 96); HICON i = (HICON)GetClassLongPtrW(w, GCLP_HICONSM); if (!i) i = (HICON)GetClassLongPtrW(w, GCLP_HICON); if (i) DrawIconEx(d, x + lado / 2, orla.top + (al - lado) / 2, i, lado, lado, 0, nullptr, DI_NORMAL);
+    NONCLIENTMETRICSW n{sizeof n}; SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof n, &n, 0, GetDpiForWindow(w)); HFONT f = CreateFontIndirectW(&n.lfCaptionFont); HGDIOBJ v = SelectObject(d, f); SetBkMode(d, TRANSPARENT); SetTextColor(d, RGB(190, 186, 200)); wchar_t s[200]; GetWindowTextW(w, s, 200); RECT r{x + lado * 2, orla.top, W - orla.right - lado * 3, y}; DrawTextW(d, s, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX); RECT k{W - orla.right - lado * 3, orla.top, W - orla.right, y}; DrawTextW(d, L"\u00D7", -1, &k, DT_SINGLELINE | DT_VCENTER | DT_CENTER); SelectObject(d, v); DeleteObject(f); ReleaseDC(w, d);
   }
   static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     Plug *p = (Plug *)GetWindowLongPtrW(h, GWLP_USERDATA); if (p) switch (m) {
       case WM_SIZE: if (w != SIZE_MINIMIZED) { int al = HIWORD(l) - p->barra(); if (al < 1) al = 1; if (p->hv) SetWindowPos(p->hv, nullptr, 0, 0, LOWORD(l), al, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); if (p->vista && !p->ajusta && p->vista->canResize() == kResultTrue) { ViewRect r(0, 0, LOWORD(l), al); p->vista->onSize(&r); } InvalidateRect(h, nullptr, FALSE); } return 0;
+      case WM_NCPAINT: if (p->hueco.size()) { p->marco(); return 0; } break;
+      case WM_NCACTIVATE: if (p->hueco.size()) { DefWindowProcW(h, m, w, -1); p->marco(); return TRUE; } break;
       case WM_PAINT: p->pintaBarra(); return 0; case WM_LBUTTONDOWN: p->clicBarra((short)LOWORD(l), (short)HIWORD(l)); return 0;
       case WM_SIZING: if (p->vista && p->vista->canResize() == kResultTrue) { RECT *r = (RECT *)l, a{}; AdjustWindowRectExForDpi(&a, GetWindowLongW(h, GWL_STYLE), FALSE, 0, GetDpiForWindow(h)); int dx = a.right - a.left, dy = a.bottom - a.top + p->barra(); ViewRect v(0, 0, r->right - r->left - dx, r->bottom - r->top - dy); if (p->vista->checkSizeConstraint(&v) == kResultTrue) { if (w == WMSZ_LEFT || w == WMSZ_TOPLEFT || w == WMSZ_BOTTOMLEFT) r->left = r->right - v.getWidth() - dx; else r->right = r->left + v.getWidth() + dx; if (w == WMSZ_TOP || w == WMSZ_TOPLEFT || w == WMSZ_TOPRIGHT) r->top = r->bottom - v.getHeight() - dy; else r->bottom = r->top + v.getHeight() + dy; } return TRUE; } break;
       case WM_TIMER: { p->recorta(); Cola::E e; int k = 0; while (k++ < 512 && p->aUI.saca(e)) if (p->ed) p->ed->setParamNormalized(e.id, e.v); return 0; }
