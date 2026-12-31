@@ -63,12 +63,13 @@ static void guardarVentana() { WINDOWPLACEMENT w{sizeof w}; if (GetWindowPlaceme
 // memoria y procesador de todo lo que abre Pulso: el programa, la pantalla y cada plugin
 static void medirConsumo() {
   std::vector<Proceso> l{{GetCurrentProcessId(), L"P", L""}}; vst_procesos(l); ComPtr<ICoreWebView2Environment8> e; ComPtr<ICoreWebView2ProcessInfoCollection> c; UINT n = 0;
-  if (SUCCEEDED(amb.As(&e)) && SUCCEEDED(e->GetProcessInfos(&c)) && SUCCEEDED(c->get_Count(&n))) for (UINT i = 0; i < n; i++) { ComPtr<ICoreWebView2ProcessInfo> p; INT32 d = 0; if (SUCCEEDED(c->GetValueAtIndex(i, &p)) && SUCCEEDED(p->get_ProcessId(&d))) l.push_back({(DWORD)d, L"W", L""}); }
+  if (SUCCEEDED(amb.As(&e)) && SUCCEEDED(e->GetProcessInfos(&c)) && SUCCEEDED(c->get_Count(&n))) for (UINT i = 0; i < n; i++) { ComPtr<ICoreWebView2ProcessInfo> p; INT32 d = 0; COREWEBVIEW2_PROCESS_KIND k = COREWEBVIEW2_PROCESS_KIND_BROWSER; if (SUCCEEDED(c->GetValueAtIndex(i, &p)) && SUCCEEDED(p->get_ProcessId(&d))) { p->get_Kind(&k); l.push_back({(DWORD)d, k == COREWEBVIEW2_PROCESS_KIND_RENDERER ? L"W" : k == COREWEBVIEW2_PROCESS_KIND_GPU ? L"G" : L"N", L""}); } }
   web->PostWebMessageAsString(consumo(l).c_str());
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
-    case WM_SIZE: if (ctl && visible) { ctl->put_IsVisible(w != SIZE_MINIMIZED); medir(); } return 0;
+    case WM_SIZE: if (web && visible) { ComPtr<ICoreWebView2_19> z; if (SUCCEEDED(web.As(&z))) z->put_MemoryUsageTargetLevel(w == SIZE_MINIMIZED ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL); }
+      if (ctl && visible) { ctl->put_IsVisible(w != SIZE_MINIMIZED); medir(); } return 0;
     case WM_MOVE: if (ctl) ctl->NotifyParentWindowPositionChanged(); return 0;
     case WM_DISPLAYCHANGE: medir(); return 0;
     case WM_SETFOCUS: if (ctl) ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return 0;
@@ -156,7 +157,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
   if (hay && prueba.empty()) { if (w.showCmd == SW_SHOWMINIMIZED) w.showCmd = SW_SHOWNORMAL; lugar = w; hayLugar = true; w.showCmd = SW_HIDE; SetWindowPlacement(win, &w); } else comoAbrir = prueba.empty() ? SW_SHOWMAXIMIZED : show; SetTimer(win, 8, 12000, nullptr); // si algo demora, la ventana sale igual
   auto decir = [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); }; audio_preparar(win, dirDatos + L"\\entrada", decir); midi_preparar(win, decir);
   vst_iniciar(win, dirApp, dirDatos, [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); });
-  SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--autoplay-policy=no-user-gesture-required");
+  SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--autoplay-policy=no-user-gesture-required --js-flags=--max-semi-space-size=4 --disable-features=AudioServiceOutOfProcess --disable-breakpad --disable-extensions --disable-component-update --disable-background-networking --force-gpu-mem-available-mb=256");
   HRESULT r = CreateCoreWebView2EnvironmentWithOptions(nullptr, (dirDatos + L"\\web").c_str(), nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT hr, ICoreWebView2Environment *v) -> HRESULT {
     if (FAILED(hr) || !v) { falta(); return S_OK; } amb = v; inicio_avance(34, L"Preparando el motor de sonido…"); return v->CreateCoreWebView2Controller(win, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(creada).Get()); }).Get()); if (FAILED(r)) falta();
   MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); } CoUninitialize(); (void)uno; return 0;

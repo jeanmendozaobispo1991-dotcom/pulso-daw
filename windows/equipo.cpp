@@ -31,11 +31,14 @@ void midi_orden(const wstring &o) { // "lista" y los nombres de los equipos apag
 void midi_cerrar() { for (auto &q : eq) cerrar(q.second); eq.clear(); }
 
 // uso de procesador entre dos preguntas y memoria propia de cada proceso
+// memoria que de verdad ocupa en la RAM y no comparte con otros: el mismo número que muestra el Administrador de tareas
+struct Memo { PROCESS_MEMORY_COUNTERS_EX b; SIZE_T priv; ULONG64 com; };
+static double ram(HANDLE h, double &res) { Memo m = {}; m.b.cb = sizeof m; if (GetProcessMemoryInfo(h, (PROCESS_MEMORY_COUNTERS *)&m, sizeof m) && m.priv) { res = m.b.PrivateUsage / 1048576.; return m.priv / 1048576.; } m = {}; GetProcessMemoryInfo(h, (PROCESS_MEMORY_COUNTERS *)&m.b, sizeof m.b); res = m.b.PrivateUsage / 1048576.; return (m.b.WorkingSetSize < m.b.PrivateUsage ? m.b.WorkingSetSize : m.b.PrivateUsage) / 1048576.; }
 struct Uso { ULONGLONG cpu, t; };
 std::wstring consumo(const std::vector<Proceso> &l) {
   static std::map<DWORD, Uso> an; std::map<DWORD, Uso> nu; static const DWORD nc = [] { SYSTEM_INFO s; GetSystemInfo(&s); return s.dwNumberOfProcessors ? s.dwNumberOfProcessors : 1; }(); wstring t = L"c"; wchar_t b[80];
-  for (auto &p : l) { HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.pid); if (!h) continue; PROCESS_MEMORY_COUNTERS_EX m = {}; m.cb = sizeof m; FILETIME a, z, k, u, y; ULONGLONG c = 0; if (GetProcessTimes(h, &a, &z, &k, &u)) c = ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime);
-    GetSystemTimeAsFileTime(&y); ULONGLONG q = (ULONGLONG)y.dwHighDateTime << 32 | y.dwLowDateTime; double pc = 0; auto i = an.find(p.pid); if (i != an.end() && q > i->second.t && c >= i->second.cpu) pc = (c - i->second.cpu) * 100. / (q - i->second.t) / nc; nu[p.pid] = {c, q}; GetProcessMemoryInfo(h, (PROCESS_MEMORY_COUNTERS *)&m, sizeof m); CloseHandle(h);
-    swprintf(b, 80, L"\t%.2f\t%.1f\t", pc, m.PrivateUsage / 1048576.); t += L"\n" + p.tipo + b + p.nombre; }
+  for (auto &p : l) { HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.pid); if (!h) continue; double res = 0, me = ram(h, res); FILETIME a, z, k, u, y; ULONGLONG c = 0; if (GetProcessTimes(h, &a, &z, &k, &u)) c = ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime);
+    GetSystemTimeAsFileTime(&y); ULONGLONG q = (ULONGLONG)y.dwHighDateTime << 32 | y.dwLowDateTime; double pc = 0; auto i = an.find(p.pid); if (i != an.end() && q > i->second.t && c >= i->second.cpu) pc = (c - i->second.cpu) * 100. / (q - i->second.t) / nc; nu[p.pid] = {c, q}; CloseHandle(h);
+    swprintf(b, 80, L"\t%.2f\t%.1f\t", pc, me); t += L"\n" + p.tipo + b + p.nombre; swprintf(b, 80, L"\t%.1f", res); t += b; }
   an.swap(nu); return t;
 }
