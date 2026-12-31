@@ -58,7 +58,7 @@ struct Huesped {
     const std::string &k = m.a[0].s; auto N = [&](int i) { return i + 1 < m.len() ? m.a[i + 1].d : 0; }; auto I = [&](int i) { return (int)N(i); }; auto F = [&](int i) { return (float)N(i); }; auto V = [&](int i) -> const Val & { static Val nada; return i + 1 < m.len() ? m.a[i + 1] : nada; };
     if (k == "ev") post(I(0), I(1), I(2), I(3), I(4), N(5), F(6), F(7), F(8), F(9));
     else if (k == "off") noteOff(I(0), N(1));
-    else if (k == "ra" && I(2) == 5) { if (F(6) == F(7)) post(10, 0, I(3), (int)(uint32_t)(int64_t)N(4), 0, N(0), F(6), 0, 0, 0); else for (int q = 0; q < 4; q++) post(10, 0, I(3), (int)(uint32_t)(int64_t)N(4), 0, N(0) + N(1) * q / 4, F(6) + (F(7) - F(6)) * (q + 1) / 4, 0, 0, 0); }
+    else if (k == "ra" && I(3) == 5) { const int o = I(4), id = (int)(uint32_t)(int64_t)N(5); if (F(6) == F(7)) post(10, 0, o, id, 0, N(0), F(6), 0, 0, 0); else for (int q = 0; q < 4; q++) post(10, 0, o, id, 0, N(0) + N(1) * q / 4, F(6) + (F(7) - F(6)) * (q + 1) / 4, 0, 0, 0); } // automatización de un plugin
     else if (k == "ra") ramp(N(0), F(1), I(2), I(3), I(4), I(5), F(6), F(7));
     else if (k == "sl") slide(I(0), N(1), F(2), F(3)); else if (k == "bt") beat(N(0), N(1), N(2)); else if (k == "hush") hush(); else if (k == "sps") setSps(F(0)); else if (k == "cut") cut(I(0));
     else if (k == "g") { bool u = false; for (auto &q : am) u |= q.c == I(0) && q.k == 1; chset(I(0), F(1), u ? gp(I(0))[2] : F(2), I(3)); }
