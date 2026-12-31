@@ -802,6 +802,7 @@ static void smooth(Ch &c) {
 static float oL[B], oR[B], kl[B], cs[16], cm[1024]; static u32 cw = 0;
 EX float *outL() { return oL; }
 EX float *outR() { return oR; }
+EX void quita(int id) { for (int i = 0; i < evn; i++) if (ev[i].id == id) ev[i].on = 0; } // una nota que ya no va: se cancela antes de empezar
 static float npan = 0; EX void nextPan(float p) { npan = p; } // paneo propio de la nota que sigue
 EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1, 0, 0, 0, npan}; return 1; }
 // va justo después del bloque al que pertenece; p: cuánto del bloque ya pasó al empezar
