@@ -55,11 +55,11 @@ enum { SYN = 1, SMP, CLP, CLK, PRI, PNO, MAR };
 struct V {
   int k, ch, id, st, u[2], hat, rel, bye; double t, tr, off; u32 age;
   float n, v, e, kg, gl, fe, lf, tv, drv0; u32 ph[14]; float l1, l2, r1, r2, amp;
-  int sl; double pos, inc, end; float fi, fo; float nd, ki, fa, fb; double p0; // slide: cuánto cambia el tono en este bloque y el paso por muestra
+  int sl; double pos, inc, end; float fi, fo; float nd, ki, fa, fb, pn; double p0; // slide: cuánto cambia el tono en este bloque y el paso por muestra
 };
 static V vs_[VN]; static int nv = 64; // voces a la vez: 64 en el celular, 256 en la PC
 static struct { V *begin() { return vs_; } V *end() { return vs_ + nv; } operator V *() { return vs_; } } vs; EX void voz(int n) { nv = n < 8 ? 8 : n > VN ? VN : n; } static u32 ages = 0;
-struct Ev { double t; int k, ch, sl, id, fl; float n, v, d, o; int on; float fa, fb, fp; };
+struct Ev { double t; int k, ch, sl, id, fl; float n, v, d, o; int on; float fa, fb, fp, pn; };
 static Ev ev[EN]; static int evn = 0;
 
 // ---------- plugins externos (solo PC) ----------
@@ -642,7 +642,7 @@ static void start(const Ev &e) {
   if (e.k != CLP && e.k != CLK && e.t > C[e.ch].trg + 1e-3) { C[e.ch].trg0 = C[e.ch].trg; C[e.ch].trg = e.t; }
   if (e.k == CLP && e.fl == 16) for (V &v : vs) if (v.k == CLP && v.ch == e.ch && v.u[1] >= 16) { v.bye = 1; v.tv = .004f; } // slicer: un corte apaga al anterior
   V &v = *take(); Ch *c = &C[e.ch]; for (u32 i = 0; i < sizeof(V) / 4; i++) ((int *)&v)[i] = 0;
-  v.k = e.k; v.ch = e.ch; v.id = e.id; v.t = e.t < now0 ? now0 : e.t; v.n = e.n; v.v = e.v; v.kg = 1; v.age = ++ages; v.sl = e.sl; v.tr = e.d < 0 ? 1e18 : v.t + e.d;
+  v.k = e.k; v.ch = e.ch; v.id = e.id; v.t = e.t < now0 ? now0 : e.t; v.n = e.n; v.v = e.v; v.kg = 1; v.age = ++ages; v.sl = e.sl; v.tr = e.d < 0 ? 1e18 : v.t + e.d; v.pn = e.pn;
 #ifdef PULSO_VST
   if (v.k == VSN) { v.e = (float)(int)(e.n + .5f); int o = (int)((v.t - now0) * SR); if (vst_.evento) vst_.evento(v.sl, 1, o < 0 ? 0 : o < B ? o : B - 1, v.id, (int)v.e, v.v); return; }
 #endif
@@ -802,7 +802,8 @@ static void smooth(Ch &c) {
 static float oL[B], oR[B], kl[B], cs[16], cm[1024]; static u32 cw = 0;
 EX float *outL() { return oL; }
 EX float *outR() { return oR; }
-EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1, 0, 0, 0}; return 1; }
+static float npan = 0; EX void nextPan(float p) { npan = p; } // paneo propio de la nota que sigue
+EX int post(int k, int ch, int sl, int id, int fl, double t, float n, float v, float d, float o) { if (evn >= EN) return 0; ev[evn++] = {t, k, ch, sl, id, fl, n, v, d, o, 1, 0, 0, 0, npan}; return 1; }
 // va justo después del bloque al que pertenece; p: cuánto del bloque ya pasó al empezar
 EX void fade(float a, float b, float p) { if (evn && ev[evn - 1].k == CLP) { Ev &e = ev[evn - 1]; e.fa = a; e.fb = b; e.fp = p; } }
 EX void noteOff(int id, double t) { for (V &v : vs) if ((v.k == SYN || v.k == PRI || v.k == PNO || v.k == MAR || v.k == 8) && v.id == id) v.tr = t < v.t + .01 ? v.t + .01 : t; for (int i = 0; i < evn; i++) if (ev[i].id == id) ev[i].d = mx(.01f, t - ev[i].t); }
@@ -907,11 +908,13 @@ EX void process(double t0) {
   if (sdn) slides(t0); else if (sdu) for (V &v : vs) v.nd = v.ki = 0; sdu = sdn;
   for (V &v : vs) if (v.k) {
     int o = v.t > t0 ? (int)((v.t - t0) * SR + .5) : 0; if (o >= B) o = B - 1; int us = C[v.ch].used;
+    float gl[B], gr[B], *cL = C[v.ch].L, *cR = C[v.ch].R; const float pn = v.k == CLK ? 0 : v.pn; if (pn != 0) for (int j = 0; j < B; j++) { gl[j] = cL[j]; gr[j] = cR[j]; cL[j] = cR[j] = 0; } // solo las notas con paneo propio
     if (v.k == SYN) syn(v, o); else if (v.k == PRI) pri(v, o); 
 #ifdef PULSO_VST
     else if (v.k == VSN) vsn(v, o, t0);
 #endif
     else if (v.k == MAR) mar(v, o); else if (v.k == PNO) pno(v, o); else if (v.k == CLK) { for (; o < B; o++) { v.lf += v.n * ISR; v.e += ISR; kl[o] += sn(v.lf - (int)v.lf) * .35f * ex(-v.e * 117); } if (v.e > .06f || v.bye) v.k = 0; } else smp(v, o);
+    if (pn != 0) { float a = mn(1, 1 - pn), b = mn(1, 1 + pn); for (int j = 0; j < B; j++) { cL[j] = gl[j] + cL[j] * a; cR[j] = gr[j] + cR[j] * b; } }
     C[v.ch].used = us;
   }
   if (sdu || sdn) slid();

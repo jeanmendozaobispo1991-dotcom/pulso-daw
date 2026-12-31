@@ -61,7 +61,7 @@ struct Huesped {
     else if (k == "off") noteOff(I(0), N(1));
     else if (k == "ra" && I(3) == 5) { const int o = I(4), id = (int)(uint32_t)(int64_t)N(5); if (F(6) == F(7)) post(10, 0, o, id, 0, N(0), F(6), 0, 0, 0); else for (int q = 0; q < 4; q++) post(10, 0, o, id, 0, N(0) + N(1) * q / 4, F(6) + (F(7) - F(6)) * (q + 1) / 4, 0, 0, 0); } // automatización de un plugin
     else if (k == "ra") ramp(N(0), F(1), I(2), I(3), I(4), I(5), F(6), F(7));
-    else if (k == "sl") slide(I(0), N(1), F(2), F(3)); else if (k == "bt") beat(N(0), N(1), N(2)); else if (k == "hush") hush(); else if (k == "sps") setSps(F(0)); else if (k == "cut") cut(I(0));
+    else if (k == "np") nextPan(F(0)); else if (k == "sl") slide(I(0), N(1), F(2), F(3)); else if (k == "bt") beat(N(0), N(1), N(2)); else if (k == "hush") hush(); else if (k == "sps") setSps(F(0)); else if (k == "cut") cut(I(0));
     else if (k == "g") { bool u = false; for (auto &q : am) u |= q.c == I(0) && q.k == 1; chset(I(0), F(1), u ? gp(I(0))[2] : F(2), I(3)); }
     else if (k == "rt") { rtClear(); for (int j = 0; j < V(0).len(); j++) rtOrd((int)V(0).at(j)); for (auto &q : V(1).a) rtSet(q.a[0].i(), q.a[1].i(), q.a[2].f()); }
     else if (k == "am") { for (auto &q : am) if (!q.k) gaSet(q.c, 1); am.clear(); for (auto &q : V(0).a) { auto z = [&](int j) { return j < q.len() ? q.a[j].i() : 0; }; am.push_back({z(0), z(1), z(2), z(3)}); } }
