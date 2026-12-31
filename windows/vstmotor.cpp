@@ -112,17 +112,20 @@ static void carpeta() {
   IFileOpenDialog *d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return; DWORD o; d->GetOptions(&o); d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM); d->SetTitle(L"Carpeta con plugins VST3");
   IShellItem *i = nullptr; if (SUCCEEDED(d->Show(win)) && SUCCEEDED(d->GetResult(&i))) { PWSTR p = nullptr; if (SUCCEEDED(i->GetDisplayName(SIGDN_FILESYSPATH, &p))) { wstring s = leer(dat + L"\\carpetas.txt"); if ((L"\n" + s).find(L"\n" + wstring(p) + L"\n") == wstring::npos) escribir(dat + L"\\carpetas.txt", s + p + L"\n"); CoTaskMemFree(p); busca(0); } i->Release(); } d->Release();
 }
+static wstring tec; // teclas de la PC que tocan notas: valen también con la ventana de un plugin al frente
 void vst_pagina(const wstring &s) {
   Lin a = partir(s.substr(2)); const wstring k = a[0]; if (k == L"buscar") return busca(a.size() > 1 ? _wtoi(a[1].c_str()) : 0); if (k == L"para") { para = true; return; } if (k == L"carpeta") return carpeta();
+  if (k == L"teclas") { tec = s.substr(2); for (auto &c : casas) mandar(c.second, tec); return; }
   if (a.size() < 2) return; if (k == L"probar") { if (!buscando) { una = a[1]; busca(3); } return; } if (k == L"abrir" && a.size() > 3) return abrir(a); int i = _wtoi(a[1].c_str()); if (k == L"cerrar") return quitar(i);
   Inst *I = i < 0 || i >= VMAX ? nullptr : ins[i].load(); if (!I) return; if (k == L"fuera") { I->c->fuera = a.size() > 2 && a[2] == L"1"; return; } // exportando: se espera al plugin lo que haga falta
   auto c = casas.find(I->ruta); if (c != casas.end()) mandar(c->second, s.substr(2)); // ventana, estado, lista, control
 }
 void vst_proceso(const COPYDATASTRUCT *c) {
   if (c->cbData < 4 || c->cbData > 1u << 28) return; wstring s((const wchar_t *)c->lpData, c->cbData / 2 - 1); if (s.compare(0, 5, L"hola\t")) { pag(L"v\t" + s); return; }
-  Lin a = partir(s, 3); if (a.size() < 3) return; auto k = casas.find(a[2]); if (k == casas.end()) return; k->second.w = (HWND)(UINT_PTR)_wcstoui64(a[1].c_str(), nullptr, 10); auto q = std::move(k->second.cola); k->second.cola.clear(); for (auto &x : q) mandar(k->second, x);
+  Lin a = partir(s, 3); if (a.size() < 3) return; auto k = casas.find(a[2]); if (k == casas.end()) return; k->second.w = (HWND)(UINT_PTR)_wcstoui64(a[1].c_str(), nullptr, 10); auto q = std::move(k->second.cola); k->second.cola.clear(); for (auto &x : q) mandar(k->second, x); if (!tec.empty()) mandar(k->second, tec);
 }
 void vst_aviso(WPARAM w, LPARAM l) {
+  if (w == 7) { pag(L"v\ttecla\t" + std::to_wstring(l & 0x1FF) + L"\t" + (l & 0x10000 ? L"1" : L"0")); return; }
   if (w == 2) { std::vector<wstring> v; { std::lock_guard<std::mutex> z(mb); v.swap(avisos); } for (auto &s : v) { if (!s.compare(0, 8, L"v\tlista\n")) { sabidas.clear(); for (size_t i = 0; (i = s.find(L"\nA\t", i)) != wstring::npos;) { i += 3; sabidas.insert(s.substr(i, s.find(L'\t', i) - i)); } } pag(s); } return; }
   for (auto it = casas.begin(); it != casas.end(); ++it) if (it->second.pid == (DWORD)l) { wstring r = it->first; UnregisterWait(it->second.espera); CloseHandle(it->second.proc); casas.erase(it); for (int i = 0; i < VMAX; i++) { Inst *I = ins[i].load(); if (I && I->ruta == r) { I->muerto = true; pag(L"v\tcayo\t" + std::to_wstring(i)); } } return; }
 }

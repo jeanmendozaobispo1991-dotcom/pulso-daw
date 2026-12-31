@@ -63,7 +63,7 @@ void pu_audio(Puente *p, float *lr, int n) {
   while (n > 0) {
     if (!p->nc) {
       p->h.correr(p->t); p->t += B / (double)p->sr; p->hora->store(p->t, std::memory_order_release); float *l = outL(), *r = outR(); for (int i = 0; i < B; i++) { p->cola[i * 2] = l[i]; p->cola[i * 2 + 1] = r[i]; } p->nc = B;
-      if (++p->k % 14 == 0) { p->calla = voices() ? 0 : p->calla + 1; if (p->calla < 130) { // medidas unas 25 veces por segundo
+      if (++p->k % 14 == 0) { p->calla = voices() || vkn ? 0 : p->calla + 1; if (p->calla < 130) { // medidas unas 25 veces por segundo
           uint32_t w = p->I[I_MW].load(std::memory_order_relaxed), rd = p->I[I_MR].load(std::memory_order_acquire); Sal s{p->m + CAB + ORD, w + 4, rd + MED}; p->h.medidas(s); while (!s.mal && (s.w & 3)) s.u8(0);
           if (!s.mal) { uint32_t fin = s.w, z = fin - w - 4; s.w = w; s.u32_(z); p->I[I_MW].store(fin, std::memory_order_release); } } }
     }

@@ -66,7 +66,8 @@ static Ev ev[EN]; static int evn = 0;
 // Una nota de plugin ocupa una voz que no suena: solo recuerda cuándo soltarla. El sonido lo pone el plugin.
 enum { VSN = 8, VSTF = 17 };
 #ifdef PULSO_VST
-static VGan vst_ = {}; static VCtx vx = {120, 0, 0, 0}; static int vi_[CN]; struct Dl { float *b; int n, p; }; static Dl dl_[CN]; // espera de cada canal para llegar junto con los que pasan por plugins con atraso
+static VGan vst_ = {}; static VCtx vx = {120, 0, 0, 0}; static int vi_[CN], vk_[CN], vkn = 0; struct Dl { float *b; int n, p; }; static Dl dl_[CN]; // espera de cada canal para llegar junto con los que pasan por plugins con atraso
+ static void vstk(int c, int a) { a = a != 0; vkn += a - vk_[c]; vk_[c] = a; }
  EX void vsti(int c, int i) { vi_[c] = i + 1; }
 static void vOff(V &v, int o) { if (vst_.evento) vst_.evento(v.sl, 0, o, v.id, (int)(v.e + .5f), 0); v.k = 0; }
 static void vsn(V &v, int o, double t0) { if (vst_.evento && v.nd != 0) vst_.evento(v.sl, 2, 0, v.id, (int)(v.e + .5f), v.n + v.nd * B - v.e); if (v.bye) vOff(v, 0); else if (v.tr < t0 + B * (double)ISR) { int p = (int)((v.tr - t0) * SR); vOff(v, p < o + 1 ? (o + 1 < B ? o + 1 : B - 1) : p < B ? p : B - 1); } }
@@ -881,12 +882,20 @@ EX void process(double t0) {
   now0 = t0; ramps();
   // en silencio no se calcula nada
   static float still = 0; bool any = evn || rn; for (V &v : vs) any |= v.k != 0; if (!any) for (int i = 0; i < nC; i++) any |= C[i].idle < 2.5f;
+  
+#ifdef PULSO_VST
+  any |= vkn > 0;
+#endif
   still = any ? 0 : still + B * ISR; if (still > 5) { for (int j = 0; j < B; j++) oL[j] = oR[j] = 0; scopeW = (scopeW + B) & 4095; spEnd(); return; }
   double end = t0 + B * (double)ISR; int k = 0; if (btW && btN.t < end) { bt = btN; btW = 0; }
   for (int i = 0; i < nC; i++) { Ch &c = C[i]; c.used = 0; }
   // arranca lo que toca en este bloque, en orden
   for (int i = 0; i < evn; i++) { if (!ev[i].on) continue; if (ev[i].t < end) start(ev[i]); else ev[k++] = ev[i]; } evn = k;
-  for (int i = 0; i < nC; i++) { Ch &c = C[i]; bool a = c.idle < 2.5f; for (V &v : vs) a |= v.k && v.k != CLK && v.ch == i; c.used = a ? 2 : 0; if (a) for (int j = 0; j < B; j++) c.L[j] = c.R[j] = 0; }
+  for (int i = 0; i < nC; i++) { Ch &c = C[i]; bool a = c.idle < 2.5f;
+#ifdef PULSO_VST
+    a |= vk_[i] && vi_[i];
+#endif
+    for (V &v : vs) a |= v.k && v.k != CLK && v.ch == i; c.used = a ? 2 : 0; if (a) for (int j = 0; j < B; j++) c.L[j] = c.R[j] = 0; }
   Ch &M = C[MASTER]; for (int j = 0; j < B; j++) M.L[j] = M.R[j] = kl[j] = 0;
   if (sdn) slides(t0); else if (sdu) for (V &v : vs) v.nd = v.ki = 0; sdu = sdn;
   for (V &v : vs) if (v.k) {

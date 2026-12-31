@@ -38,7 +38,7 @@ struct Huesped {
   // como recién abierto, sin volver a calcular tablas
   void limpiar() {
     hush(); rtClear(); raw(0); setScope(-1, -1); spSet(-1, -1, 0, 3, 31, 1); sp = lm = false; vf = -1; sn = 1; am.clear();
-    for (int c = 0; c < CN; c++) { efectos(c, Val{3}); chreset(c); gaSet(c, 1); vsti(c, -1); if (dl_[c].b) { basura.push_back(dl_[c].b); dl_[c] = {nullptr, 0, 0}; } chset(c, c == MASTER ? 1.f : 0.f, 0, 1); }
+    for (int c = 0; c < CN; c++) { efectos(c, Val{3}); chreset(c); gaSet(c, 1); vsti(c, -1); vstk(c, 0); if (dl_[c].b) { basura.push_back(dl_[c].b); dl_[c] = {nullptr, 0, 0}; } chset(c, c == MASTER ? 1.f : 0.f, 0, 1); }
     while (!sl.empty()) quitar(sl.begin()->first);
   }
   void correr(double t) { process(t); nb++; }
@@ -72,6 +72,7 @@ struct Huesped {
     else if (k == "fx") efectos(I(0), V(1));
     else if (k == "fm") { auto &o = fx[I(0)]; int a = I(1), b = I(2); if (a >= (int)o.size() || b >= (int)o.size()) return; fxmove(I(0), a, b); auto q = o[a]; o.erase(o.begin() + a); o.insert(o.begin() + b, q); for (auto &z : am) if (z.c == I(0) && z.k == 3) z.a = z.a == a ? b : a < b && z.a > a && z.a <= b ? z.a - 1 : a > b && z.a >= b && z.a < a ? z.a + 1 : z.a; }
     else if (k == "vi") vsti(I(0), I(1));
+    else if (k == "vk") vstk(I(0), I(1));
     else if (k == "dl") { Dl &q = dl_[I(0)]; int n = I(1) < 0 ? 0 : I(1) > 192000 ? 192000 : I(1); if (n != q.n) { basura.push_back(q.b); q.b = n ? (float *)calloc(n * 2, 4) : nullptr; q.p = 0; q.n = q.b ? n : 0; } } else if (k == "vp") post(10, 0, I(0), (int)(uint32_t)(int64_t)N(1), 0, N(2), F(3), 0, 0, 0);
     else if (k == "lm") { lmRst(); ln = 0; }
     else if (k == "sc") { setScope(I(0), m.len() > 3 ? I(2) : -1); vf = I(0) < 0 ? -1 : m.len() > 3 ? I(2) : -1; sn = I(0) < 0 ? 1 : I(1); }

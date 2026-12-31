@@ -48,6 +48,12 @@ static std::vector<uint8_t> d64(const wstring &s) { static int T[128]; static bo
 struct Cola { struct E { ParamID id; double v; }; E e[2048]; std::atomic<uint32_t> w{0}, r{0}; void pon(ParamID i, double v) { uint32_t a = w.load(std::memory_order_relaxed); if (a - r.load(std::memory_order_acquire) >= 2048) return; e[a & 2047] = {i, v}; w.store(a + 1, std::memory_order_release); } bool saca(E &x) { uint32_t a = r.load(std::memory_order_relaxed); if (a == w.load(std::memory_order_acquire)) return false; x = e[a & 2047]; r.store(a + 1, std::memory_order_release); return true; } };
 
 template <class T> static IPtr<T> como(FUnknown *u) { T *t = nullptr; if (u && u->queryInterface(T::iid, (void **)&t) == kResultOk && t) return owned(t); return nullptr; }
+// teclas de la PC que el usuario puso como notas: pasan a Pulso aunque esta ventana tenga el foco. Las demás siguen siendo del plugin
+static bool tecN[512], tecA[512]; static HHOOK gancho; static void tecPasa(int k, bool a) { tecA[k] = a; PostMessageW(pulso, WM_VST, 7, k | (a ? 0x10000 : 0)); } static void tecSuelta() { for (int k = 0; k < 512; k++) if (tecA[k]) tecPasa(k, false); }
+static LRESULT CALLBACK teclado(int n, WPARAM w, LPARAM l) {
+  if (n != HC_ACTION) return CallNextHookEx(gancho, n, w, l); int k = (int)(l >> 16 & 0x1FF); bool sube = (l & 0x80000000) != 0; if (sube && tecA[k]) { tecPasa(k, false); return 1; } if (!tecN[k] || sube || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return CallNextHookEx(gancho, n, w, l);
+  wchar_t c[32] = L""; if (HWND f = GetFocus()) GetClassNameW(f, c, 32); if (!_wcsicmp(c, L"Edit")) return CallNextHookEx(gancho, n, w, l); if (!tecA[k]) tecPasa(k, true); return 1;
+}
 static bool grabando = false; // Pulso está grabando movimientos de perillas
 struct Plug;
 // menú de una perilla: las opciones de Pulso van puestas desde el inicio, porque algunos plugins las leen y las muestran en su propio menú
@@ -152,6 +158,7 @@ struct Plug : IComponentHandler, IComponentHandler3, IPlugFrame {
       case WM_SIZING: if (p->vista && p->vista->canResize() == kResultTrue) { RECT *r = (RECT *)l, a{}; AdjustWindowRectExForDpi(&a, GetWindowLongW(h, GWL_STYLE), FALSE, 0, GetDpiForWindow(h)); int dx = a.right - a.left, dy = a.bottom - a.top + p->barra(); ViewRect v(0, 0, r->right - r->left - dx, r->bottom - r->top - dy); if (p->vista->checkSizeConstraint(&v) == kResultTrue) { if (w == WMSZ_LEFT || w == WMSZ_TOPLEFT || w == WMSZ_BOTTOMLEFT) r->left = r->right - v.getWidth() - dx; else r->right = r->left + v.getWidth() + dx; if (w == WMSZ_TOP || w == WMSZ_TOPLEFT || w == WMSZ_TOPRIGHT) r->top = r->bottom - v.getHeight() - dy; else r->bottom = r->top + v.getHeight() + dy; } return TRUE; } break;
       case WM_TIMER: { Cola::E e; int k = 0; while (k++ < 512 && p->aUI.saca(e)) if (p->ed) p->ed->setParamNormalized(e.id, e.v); return 0; }
       case WM_CLOSE: p->ventana(false); return 0; case WM_ERASEBKGND: return 1;
+      case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE) tecSuelta(); break;
       case WM_ACTIVATEAPP: PostMessageW(pulso, WM_VST, 3, w); break; }
     return DefWindowProcW(h, m, w, l);
   }
@@ -176,7 +183,8 @@ tresult PLUGIN_API Menu::popup(UCoord x, UCoord y) {
 }
 
 static void orden(const wstring &s) {
-  std::vector<wstring> a; size_t i = 0; while (true) { size_t j = s.find(L'\t', i); a.push_back(s.substr(i, j == wstring::npos ? j : j - i)); if (j == wstring::npos) break; i = j + 1; } if (a.size() < 2) return; int n = _wtoi(a[1].c_str()); if (a[0] == L"grabando") { grabando = a.size() > 2 && a[2] == L"1"; for (auto &q : ps) if (q.second->w) InvalidateRect(q.second->w, nullptr, FALSE); return; }
+  std::vector<wstring> a; size_t i = 0; while (true) { size_t j = s.find(L'\t', i); a.push_back(s.substr(i, j == wstring::npos ? j : j - i)); if (j == wstring::npos) break; i = j + 1; } if (a[0] == L"teclas") { memset(tecN, 0, sizeof tecN); for (size_t q = 1; q < a.size(); q++) { int k = _wtoi(a[q].c_str()); if (k > 0 && k < 512) tecN[k] = true; } if (a.size() < 2) tecSuelta(); if (a.size() > 1 && !gancho) gancho = SetWindowsHookExW(WH_KEYBOARD, teclado, nullptr, GetCurrentThreadId()); if (a.size() < 2 && gancho) { UnhookWindowsHookEx(gancho); gancho = nullptr; } return; }
+  if (a.size() < 2) return; int n = _wtoi(a[1].c_str()); if (a[0] == L"grabando") { grabando = a.size() > 2 && a[2] == L"1"; for (auto &q : ps) if (q.second->w) InvalidateRect(q.second->w, nullptr, FALSE); return; }
   if (a[0] == L"abrir" && a.size() > 4) { auto old = ps.find(n); if (old != ps.end()) { old->second->cerrar(); ps.erase(old); } auto p = std::make_unique<Plug>(); p->n = n; wstring e; if (!p->abrir(a[2], a[3], a[4], e)) { p->cerrar(); decir(L"error\t" + a[1] + L"\t" + e); return; } decir(L"listo\t" + a[1] + L"\t" + std::to_wstring(p->c->latencia.load()) + L"\t" + (p->instr ? L"1" : L"0") + L"\t" + limpio(W16(p->nombre)) + L"\t" + (p->nexp ? L"nota" : p->pbend != kNoParamId ? L"bend" : L"no")); ps[n] = std::move(p); return; }
   auto p = ps.find(n); if (p == ps.end()) return; if (a[0] == L"cerrar") { p->second->cerrar(); ps.erase(p); }
   else if (a[0] == L"ventana") p->second->ventana(a.size() < 3 || a[2] != L"0", a.size() > 3 ? a[3] : L""); else if (a[0] == L"estado") decir(L"estado\t" + a[1] + L"\t" + b64(p->second->sacar())); else if (a[0] == L"controles") decir(L"controles\t" + a[1] + p->second->controles());
