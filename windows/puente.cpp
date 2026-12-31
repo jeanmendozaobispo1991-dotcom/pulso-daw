@@ -70,4 +70,5 @@ void pu_audio(Puente *p, float *lr, int n) {
     int c = p->nc < n ? p->nc : n; memcpy(lr, p->cola + (B - p->nc) * 2, c * 8); if (p->g) for (int i = 0; i < c * 2 && *p->gn < p->gm; i++) p->g[(*p->gn)++] = lr[i]; lr += c * 2; n -= c; p->nc -= c;
   }
 }
+double pu_hora(Puente *p) { return p->t - p->nc / (double)p->sr; }
 void pu_vst(const VGan &g) { vst_ = g; }

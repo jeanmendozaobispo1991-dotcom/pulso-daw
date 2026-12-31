@@ -14,6 +14,8 @@
 #include "puente.h"
 #include "vstmotor.h"
 #include "inicio.h"
+#include "equipo.h"
+#include <dbt.h>
 #include <fstream>
 #include <sstream>
 using namespace Microsoft::WRL; using std::wstring;
@@ -58,6 +60,12 @@ static void medir() { if (!ctl) return; RECT r; GetClientRect(win, &r); ctl->put
   double z = min(1.0, min(w / 1180, h / 660)); ctl->put_ZoomFactor(max(.6, z)); }
 static void guardarVentana() { WINDOWPLACEMENT w{sizeof w}; if (GetWindowPlacement(win, &w)) RegSetKeyValueW(HKEY_CURRENT_USER, KEY, L"ventana", REG_BINARY, &w, sizeof w); }
 
+// memoria y procesador de todo lo que abre Pulso: el programa, la pantalla y cada plugin
+static void medirConsumo() {
+  std::vector<Proceso> l{{GetCurrentProcessId(), L"P", L""}}; vst_procesos(l); ComPtr<ICoreWebView2Environment8> e; ComPtr<ICoreWebView2ProcessInfoCollection> c; UINT n = 0;
+  if (SUCCEEDED(amb.As(&e)) && SUCCEEDED(e->GetProcessInfos(&c)) && SUCCEEDED(c->get_Count(&n))) for (UINT i = 0; i < n; i++) { ComPtr<ICoreWebView2ProcessInfo> p; INT32 d = 0; if (SUCCEEDED(c->GetValueAtIndex(i, &p)) && SUCCEEDED(p->get_ProcessId(&d))) l.push_back({(DWORD)d, L"W", L""}); }
+  web->PostWebMessageAsString(consumo(l).c_str());
+}
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_SIZE: if (ctl && visible) { ctl->put_IsVisible(w != SIZE_MINIMIZED); medir(); } return 0;
@@ -68,6 +76,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DPICHANGED: { RECT *r = (RECT *)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
     case WM_COPYDATA: { auto c = (COPYDATASTRUCT *)l; if (c->dwData == 3) { vst_proceso(c); return TRUE; } if (c->dwData == 1 && c->cbData >= 2 && c->cbData < 65536) { wstring s((wchar_t *)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); if (PathFileExistsW(s.c_str())) abrir(s); } return TRUE; }
     case WM_VST: if (w == 3) { if (GetForegroundWindow() != h) vst_frente(l != 0); } else vst_aviso(w, l); return 0;
+    case WM_AUD: audio_aviso(w); return 0;
+    case WM_MIDI: midi_mensajes(); return 0;
+    case WM_DEVICECHANGE: if (w == DBT_DEVNODES_CHANGED) SetTimer(h, 10, 500, nullptr); return TRUE; // conectaron o quitaron algo
     case WM_ACTIVATEAPP: if (w) vst_volver(); vst_frente(w || vst_mio((DWORD)l)); break; // las ventanas de plugins quedan delante solo mientras se usa Pulso
     case WM_ERASEBKGND: { RECT r; GetClientRect(h, &r); static HBRUSH b = CreateSolidBrush(RGB(14, 14, 17)); FillRect((HDC)w, &r, b); return 1; }
     case WM_CLOSE: guardarVentana(); if (web) { web->ExecuteScript(L"window.pcCerrar&&pcCerrar()", nullptr); SetTimer(h, 9, 350, nullptr); ShowWindow(h, SW_HIDE); return 0; } DestroyWindow(h); return 0;
@@ -79,6 +90,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         INPUT i[3] = {}; i[0].type = INPUT_KEYBOARD; i[0].ki.wVk = VK_CONTROL; i[1].type = INPUT_MOUSE; i[1].mi.dwFlags = MOUSEEVENTF_WHEEL; i[1].mi.mouseData = WHEEL_DELTA * 3; i[2] = i[0]; i[2].ki.dwFlags = KEYEVENTF_KEYUP;
         SendInput(1, i, sizeof *i); Sleep(100); SendInput(1, i + 1, sizeof *i); SetTimer(h, 4, 500, nullptr); }
       if (w == 4) { KillTimer(h, 4); INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = VK_CONTROL; i.ki.dwFlags = KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); }
+      if (w == 10) { KillTimer(h, 10); if (web) { audio_orden(L"lista"); midi_revisar(); } }
       if (w == 9) { KillTimer(h, 9); DestroyWindow(h); }
       if (w == 7) { // prueba automática: saca una foto y un resumen, y se cierra
         KillTimer(h, 7); web->ExecuteScript(L"JSON.stringify({pc:__t.DSK,canciones:__t.S.name,canales:__t.S.ch.length,bloques:__t.S.clips.length,sonando:!!__t.play,audio:__t.eng?.x.state,motor:__t.PN&&__t.PN.est(),hora:__t.eng?.x.currentTime,nivel:Math.max(...(__t.eng?.pk||[0])),paso:+__t.posNow().toFixed(1),voces:__t.eng?.v.size,ancho:innerWidth,alto:innerHeight,zoomAntes:window.zp0,zoom:+__t.bw.toFixed(1),lineas:__t.LNS.length,carpetas:typeof showDirectoryPicker,cuadro:window.fr_&&+(fr_.sort((a,b)=>a-b)[fr_.length*.9|0]).toFixed(1),gpu:(()=>{try{const g=document.createElement('canvas').getContext('webgl');return g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)}catch(e){return 0}})()})",
@@ -87,7 +99,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             ComPtr<IStream> s; SHCreateStreamOnFileEx((prueba + L"\\foto.png").c_str(), STGM_CREATE | STGM_WRITE, 0, TRUE, nullptr, &s);
             web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, s.Get(), Callback<ICoreWebView2CapturePreviewCompletedHandler>([s](HRESULT) -> HRESULT { s->Commit(0); DestroyWindow(win); return S_OK; }).Get()); return S_OK; }).Get()); }
       return 0;
-    case WM_DESTROY: audio_cerrar(); vst_cerrar(); if (ctl) ctl->Close(); web = nullptr; ctl = nullptr; PostQuitMessage(0); return 0;
+    case WM_DESTROY: midi_cerrar(); audio_cerrar(); vst_cerrar(); if (ctl) ctl->Close(); web = nullptr; ctl = nullptr; PostQuitMessage(0); return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
@@ -125,7 +137,7 @@ static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
     if (!prueba.empty()) { web->ExecuteScript(L"setTimeout(()=>{__t.A.play();window.zp0=__t.bw;window.fr_=[];let l=0;const f=t=>{if(l)fr_.push(t-l);l=t;requestAnimationFrame(f)};requestAnimationFrame(f)},6000)", nullptr); SetTimer(win, 7, 12000, nullptr); SetTimer(win, 5, 8000, nullptr); } return S_OK; }).Get(), nullptr);
   ComPtr<ICoreWebView2_4> w4; if (SUCCEEDED(web.As(&w4))) w4->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>(bajada).Get(), nullptr);
   web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *a) -> HRESULT {
-    LPWSTR u = nullptr, m = nullptr; a->get_Source(&u); if (u && !wcsncmp(u, L"https://pulso.example/", 22) && SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m) { if (!wcscmp(m, L"motor")) motor(); else if (!wcscmp(m, L"lista")) mostrar(); else if (!wcscmp(m, L"salir")) PostMessageW(win, WM_CLOSE, 0, 0); else if (m[0] == L'r' && m[1] == L'\t') ordenRender(m + 2); else if (m[0] == L'v' && m[1] == L'\t') { if (!prueba.empty() && !wcscmp(m, L"v\tmatar")) vst_matar(); else if (!prueba.empty() && !wcscmp(m, L"v\tfoto")) CloseHandle(CreateFileW((prueba + L"\\foto.pide").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); else vst_pagina(m); } else if (!prueba.empty() && !wcsncmp(m, L"prueba\t", 7)) { FILE *f = nullptr; _wfopen_s(&f, (prueba + L"\\vst.txt").c_str(), L"w, ccs=UTF-8"); if (f) { fwprintf(f, L"%s\n", m + 7); fclose(f); } DestroyWindow(win); } } CoTaskMemFree(u); CoTaskMemFree(m); return S_OK; }).Get(), nullptr);
+    LPWSTR u = nullptr, m = nullptr; a->get_Source(&u); if (u && !wcsncmp(u, L"https://pulso.example/", 22) && SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m) { if (!wcscmp(m, L"motor")) motor(); else if (!wcscmp(m, L"lista")) mostrar(); else if (!wcscmp(m, L"salir")) PostMessageW(win, WM_CLOSE, 0, 0); else if (m[0] == L'r' && m[1] == L'\t') ordenRender(m + 2); else if (!wcscmp(m, L"c")) medirConsumo(); else if (m[0] == L'a' && m[1] == L'\t') audio_orden(m + 2); else if (m[0] == L'm' && m[1] == L'\t') midi_orden(m + 2); else if (m[0] == L'v' && m[1] == L'\t') { if (!prueba.empty() && !wcscmp(m, L"v\tmatar")) vst_matar(); else if (!prueba.empty() && !wcscmp(m, L"v\tfoto")) CloseHandle(CreateFileW((prueba + L"\\foto.pide").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); else vst_pagina(m); } else if (!prueba.empty() && !wcsncmp(m, L"prueba\t", 7)) { FILE *f = nullptr; _wfopen_s(&f, (prueba + L"\\vst.txt").c_str(), L"w, ccs=UTF-8"); if (f) { fwprintf(f, L"%s\n", m + 7); fclose(f); } DestroyWindow(win); } } CoTaskMemFree(u); CoTaskMemFree(m); return S_OK; }).Get(), nullptr);
   auto ir = [] { medir(); web->Navigate(HOST); ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); };
   ComPtr<ICoreWebView2Environment12> e12; ComPtr<ICoreWebView2_17> w17; if (!sinMotor && SUCCEEDED(amb.As(&e12)) && SUCCEEDED(web.As(&w17)) && SUCCEEDED(web->AddScriptToExecuteOnDocumentCreated(rapido ? L"window.PCN=1;try{localStorage.buf='rapido'}catch(e){}" : L"window.PCN=1", Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([ir](HRESULT, LPCWSTR) -> HRESULT { ir(); return S_OK; }).Get()))) return S_OK;
   ir(); return S_OK;
@@ -142,6 +154,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
   win = CreateWindowExW(0, CLS, L"Pulso", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1440, 900, nullptr, nullptr, hi, nullptr); BOOL osc = TRUE; DwmSetWindowAttribute(win, 20, &osc, sizeof osc);
   WINDOWPLACEMENT w{sizeof w}; DWORD z = sizeof w; bool hay = RegGetValueW(HKEY_CURRENT_USER, KEY, L"ventana", RRF_RT_REG_BINARY, nullptr, &w, &z) == ERROR_SUCCESS && z == sizeof w && w.length == sizeof w;
   if (hay && prueba.empty()) { if (w.showCmd == SW_SHOWMINIMIZED) w.showCmd = SW_SHOWNORMAL; lugar = w; hayLugar = true; w.showCmd = SW_HIDE; SetWindowPlacement(win, &w); } else comoAbrir = prueba.empty() ? SW_SHOWMAXIMIZED : show; SetTimer(win, 8, 12000, nullptr); // si algo demora, la ventana sale igual
+  auto decir = [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); }; audio_preparar(win, dirDatos + L"\\entrada", decir); midi_preparar(win, decir);
   vst_iniciar(win, dirApp, dirDatos, [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); });
   SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--autoplay-policy=no-user-gesture-required");
   HRESULT r = CreateCoreWebView2EnvironmentWithOptions(nullptr, (dirDatos + L"\\web").c_str(), nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT hr, ICoreWebView2Environment *v) -> HRESULT {

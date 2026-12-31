@@ -42,7 +42,7 @@ IN float rnd() { rs = rs * 1664525u + 1013904223u; return (int)rs * 4.6566e-10f;
 struct Fx { int type, on; float p[4], q[4]; float *m; u32 w; float s[16]; float t1; };
 struct Ch {
   float P[24], Q[200]; float gT, g, pT, pan, gaT, ga; int nfx; Fx fx[FN];
-  float L[B], R[B]; int used; float idle, peak, last; int mono;
+  float L[B], R[B]; int used; float idle, peak, last, pl, pr; int mono;
   double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; int scn; float sc[16]; // último disparo, para el ducking
 };
 static Ch C[CN]; static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
@@ -135,6 +135,8 @@ EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if 
 EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) { if (vs[i].k == 8) vs[i].bye = 1; else vs[i].k = 0; } for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
 static int visFx = -1; EX void setScope(int c, int f) { scopeCh = c; visFx = f; }
 EX float *scopeP() { return scope; }
+EX float peakL(int c) { float p = C[c].pl; C[c].pl = 0; return p; }
+EX float peakR(int c) { float p = C[c].pr; C[c].pr = 0; return p; }
 EX float peak(int c) { float p = C[c].peak; C[c].peak = 0; return p; }
 EX int voices() { int n = evn; for (int i = 0; i < nv; i++) n += vs[i].k != 0; return n; }
 EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < nv; k++) if ((vs[k].k == SMP || vs[k].k == CLP || vs[k].k == PNO) && vs[k].sl == i) vs[k].k = 0; SL[i] = {d, n, ch, sr}; }
@@ -913,11 +915,12 @@ EX void process(double t0) {
         if (c.de1 > c.de2 * 2 + .012f && T - c.trg > .1) { c.trg0 = c.trg; c.trg = T; } c.de2 += (c.de1 - c.de2) * (c.de1 > c.de2 ? up : dn);
       }
     }
-    float g0 = c.g * c.ga, p0 = c.pan; c.g += (c.gT - c.g) * .2f; c.ga += (c.gaT - c.ga) * .3f; c.pan += (c.pT - c.pan) * .2f; if (ab(c.g) < 1e-6f) c.g = 0; float dg = (c.g * c.ga - g0) / B, x = c.pan <= 0 ? c.pan + 1 : c.pan, a = sn(x * .25f + .25f), b = sn(x * .25f), pk = 0; (void)p0;
+    float g0 = c.g * c.ga, p0 = c.pan; c.g += (c.gT - c.g) * .2f; c.ga += (c.gaT - c.ga) * .3f; c.pan += (c.pT - c.pan) * .2f; if (ab(c.g) < 1e-6f) c.g = 0; float dg = (c.g * c.ga - g0) / B, x = c.pan <= 0 ? c.pan + 1 : c.pan, a = sn(x * .25f + .25f), b = sn(x * .25f), pk = 0, pa = 0, pb = 0; (void)p0;
     for (int j = 0; j < B; j++) {
       float g = g0 + dg * j, l = c.L[j], r = c.R[j], y, z; if (c.pan <= 0) { y = l + r * a; z = r * b; } else { y = l * a; z = r + l * b; }
-      y *= g; z *= g; c.L[j] = y; c.R[j] = z; pk = mx(pk, mx(ab(y), ab(z)));
+      y *= g; z *= g; c.L[j] = y; c.R[j] = z; pa = mx(pa, ab(y)); pb = mx(pb, ab(z));
     }
+    pk = mx(pa, pb); c.pl = mx(c.pl, pa); c.pr = mx(c.pr, pb);
 #ifdef PULSO_VST
     if (dl_[i].n) { Dl &q = dl_[i]; for (int j = 0; j < B; j++) { float l = q.b[q.p], r = q.b[q.p + 1]; q.b[q.p] = c.L[j]; q.b[q.p + 1] = c.R[j]; c.L[j] = l; c.R[j] = r; if ((q.p += 2) >= q.n * 2) q.p = 0; } }
 #endif
@@ -932,12 +935,12 @@ EX void process(double t0) {
   }
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
   static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV || M.fx[lf].type == SPEC)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = raw_ || lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
-  float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap && !raw_ ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
+  float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap && !raw_ ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0, pa = 0, pb = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }
   vis = scopeCh == MASTER; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; }
   for (int f = 0; f < M.nfx; f++) if (M.fx[f].on && M.fx[f].type == SPEC) { if (spCh[0] == MASTER && spAt == f) spTap(0, M.L, M.R); } else if (M.fx[f].on) { vis = scopeCh == MASTER && (visFx < 0 || visFx == f); fx(M.fx[f], M.L, M.R); } smooth(M);
   if (!cap) comp(M.L, M.R, cs, cm, cw, -10, 8, 8, .004f, .16f, .735f);
-  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pk = mx(pk, mx(ab(l), ab(r))); if (raw_) {} else if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
+  for (int j = 0; j < B; j++) { float l = M.L[j] + kl[j], r = M.R[j] + kl[j]; pa = mx(pa, ab(l)); pb = mx(pb, ab(r)); if (raw_) {} else if (cap) { l = cl(l, -1, 1); r = cl(r, -1, 1); } else { if (ab(l) > .9f) l = (l > 0 ? 1 : -1) * (.9f + .1f * th((ab(l) - .9f) * 10)); if (ab(r) > .9f) r = (r > 0 ? 1 : -1) * (.9f + .1f * th((ab(r) - .9f) * 10)); } oL[j] = l; oR[j] = r; if (scopeCh == MASTER) scope[scopeW + j] = (l + r) * .5f; }
   if (spCh[0] == MASTER && spAt < 0) spTap(0, oL, oR); if (spCh[1] == MASTER) spTap(1, oL, oR);
   spEnd(); scopeW = (scopeW + B) & 4095;
-  M.peak = mx(M.peak, pk);
+  pk = mx(pa, pb); M.pl = mx(M.pl, pa); M.pr = mx(M.pr, pb); M.peak = mx(M.peak, pk);
 }

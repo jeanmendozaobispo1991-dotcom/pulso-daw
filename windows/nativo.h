@@ -81,7 +81,7 @@ struct Huesped {
 
   // lo que ve la pantalla: niveles, onda y espectro, en el mismo formato que en la app
   template <class S> void medidas(S &o) {
-    o.lista(9); float p[NC]; for (int i = 0; i < NC; i++) p[i] = peak(i); o.floats(p, NC);
+    o.lista(9); float p[NC * 3]; for (int i = 0; i < NC; i++) { p[i] = peak(i); p[NC + i] = peakL(i); p[NC * 2 + i] = peakR(i); } o.floats(p, NC * 3);
     int N = sn < 1 ? 1 : sn > 4096 ? 4096 : sn; static float w[4096]; float *r = scopeP(); uint32_t b = (uint32_t)(int64_t)(nb * B) + 4096 - N; for (int i = 0; i < N; i++) w[i] = r[(b + i) & 4095]; o.floats(w, N);
     o.num(voices()); o.lista(2); o.num(tunIn()); o.num(tunOut()); o.lista(2); o.num(duckP()); o.num(duckG());
     if (vf == -1) o.nada(); else { o.lista(3); o.num(histW()); o.floats(histP(), 96); o.floats(bandP(), 6); }

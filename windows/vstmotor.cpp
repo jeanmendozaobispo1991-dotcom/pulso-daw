@@ -1,4 +1,5 @@
 #include "vstmotor.h"
+#include "equipo.h"
 #include "vstcaja.h"
 #include "puente.h"
 #include <shlobj.h>
@@ -127,6 +128,7 @@ void vst_aviso(WPARAM w, LPARAM l) {
 }
 void vst_reinicio() { for (int i = 0; i < VMAX; i++) quitar(i); }
 void vst_frente(bool f) { for (auto &k : casas) if (k.second.w) PostMessageW(k.second.w, WM_VST, f, 0); }
+void vst_procesos(std::vector<Proceso> &l) { for (auto &k : casas) { std::wstring n = k.first.substr(k.first.find_last_of(L'\\') + 1); if (n.size() > 5) n.resize(n.size() - 5); l.push_back({k.second.pid, L"V", n}); } }
 bool vst_mio(DWORD h) { HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, h); if (!t) return false; DWORD p = GetProcessIdOfThread(t); CloseHandle(t); for (auto &k : casas) if (k.second.pid == p) return true; return false; }
 void vst_cerrar() { corta = true; para = true; if (hb.joinable()) hb.join(); for (auto &k : casas) { if (k.second.espera) UnregisterWait(k.second.espera); if (k.second.w) PostMessageW(k.second.w, WM_CLOSE, 0, 0); else TerminateProcess(k.second.proc, 0); } }
 void vst_matar() { for (auto &k : casas) TerminateProcess(k.second.proc, 7); } // solo para las pruebas
