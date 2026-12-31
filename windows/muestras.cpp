@@ -8,7 +8,7 @@
 #include <vector>
 using std::wstring;
 struct Raiz { int id; wstring ruta; };
-static std::vector<Raiz> rs; static int sig = 1; static HWND win; static wstring lista; static void (*pag)(const wstring &); static void (*mapa)(const wstring &, const wstring &); static std::mutex mx; static std::vector<wstring> hechas;
+static std::vector<Raiz> rs; static int sig = 1; static HWND win; static wstring lista; static void (*pag)(const wstring &); static std::mutex mx; static std::vector<wstring> hechas;
 static wstring largo(const wstring &p) { return p.compare(0, 2, L"\\\\") ? L"\\\\?\\" + p : p; }
 static wstring nombre(const wstring &p) { size_t i = p.find_last_of(L'\\'); return i == wstring::npos || i + 1 >= p.size() ? p : p.substr(i + 1); }
 static void guardar() { FILE *f = nullptr; if (_wfopen_s(&f, lista.c_str(), L"wb") || !f) return; for (auto &r : rs) { fwrite(r.ruta.data(), 2, r.ruta.size(), f); fwrite(L"\n", 2, 1, f); } fclose(f); }
@@ -18,13 +18,20 @@ static void leer(const wstring &base, const wstring &rel, wstring &o, int &n, in
   do { if (f.cFileName[0] == L'.' || !wcscmp(f.cFileName, L"__MACOSX")) continue; if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(f.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SYSTEM)) && hondo < 12) sub.push_back(f.cFileName); } else if (audio(f.cFileName) && n < 60000) { if (!cab) { o += L"\nD\t" + rel; cab = true; } o += L"\nF\t"; o += f.cFileName; n++; } } while (FindNextFileW(h, &f)); FindClose(h);
   for (auto &s : sub) if (n < 60000) leer(base, rel.empty() ? s : rel + L"\\" + s, o, n, hondo + 1);
 }
-static void revisar(const Raiz &r) { mapa(L"muestras" + std::to_wstring(r.id) + L".example", r.ruta); std::thread([r] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); bool hay = GetFileAttributesW(largo(r.ruta).c_str()) != INVALID_FILE_ATTRIBUTES; wstring o; int n = 0; if (hay) leer(r.ruta, L"", o, n, 0); o = L"s\tlista\t" + std::to_wstring(r.id) + L"\t" + nombre(r.ruta) + L"\t" + r.ruta + L"\t" + (hay ? L"1" : L"0") + o; { std::lock_guard<std::mutex> l(mx); hechas.push_back(std::move(o)); } PostMessageW(win, WM_MUES, 2, 0); }).detach(); }
+static void revisar(const Raiz &r) { std::thread([r] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); bool hay = GetFileAttributesW(largo(r.ruta).c_str()) != INVALID_FILE_ATTRIBUTES; wstring o; int n = 0; if (hay) leer(r.ruta, L"", o, n, 0); o = L"s\tlista\t" + std::to_wstring(r.id) + L"\t" + nombre(r.ruta) + L"\t" + r.ruta + L"\t" + (hay ? L"1" : L"0") + o; { std::lock_guard<std::mutex> l(mx); hechas.push_back(std::move(o)); } PostMessageW(win, WM_MUES, 2, 0); }).detach(); }
+// https://muestrasN.example/ruta -> archivo de audio dentro de esa carpeta, y nada más
+wstring muestras_archivo(const wchar_t *u) {
+  if (wcsncmp(u, L"https://muestras", 16)) return L""; wchar_t *f; int id = (int)wcstol(u + 16, &f, 10); if (wcsncmp(f, L".example/", 9)) return L"";
+  wstring p = f + 9; DWORD n = (DWORD)p.size() + 1; p.resize(n); if (FAILED(UrlUnescapeW(&p[0], nullptr, &n, URL_UNESCAPE_INPLACE | URL_UNESCAPE_AS_UTF8))) return L""; p.resize(wcslen(p.c_str())); for (auto &c : p) if (c == L'/') c = L'\\';
+  if (p.empty() || (L"\\" + p + L"\\").find(L"\\..\\") != wstring::npos || p.find(L':') != wstring::npos || !audio(p.c_str())) return L"";
+  for (auto &r : rs) if (r.id == id) { wstring t = r.ruta + (r.ruta.back() == L'\\' ? L"" : L"\\") + p; return t.size() < 250 ? t : largo(t); } return L"";
+}
 void muestras_agregar(const wstring &p0) {
   wstring p = p0; while (p.size() > 3 && p.back() == L'\\') p.pop_back(); DWORD a = GetFileAttributesW(largo(p).c_str()); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return; for (auto &r : rs) if (!_wcsicmp(r.ruta.c_str(), p.c_str())) { pag(L"s\tya\t" + nombre(p)); return revisar(r); }
   rs.push_back({sig++, p}); guardar(); pag(L"s\tnueva\t" + std::to_wstring(rs.back().id) + L"\t" + nombre(p)); revisar(rs.back());
 }
-void muestras_preparar(HWND v, const wstring &d, void (*p)(const wstring &), void (*m)(const wstring &, const wstring &)) {
-  win = v; pag = p; mapa = m; lista = d + L"\\samples.txt"; FILE *f = nullptr; if (_wfopen_s(&f, lista.c_str(), L"rb") || !f) return; wstring s; wchar_t b[4096]; size_t k; while ((k = fread(b, 2, 4096, f)) > 0) s.append(b, k); fclose(f); size_t i = 0, j; while ((j = s.find(L'\n', i)) != wstring::npos) { if (j > i) rs.push_back({sig++, s.substr(i, j - i)}); i = j + 1; }
+void muestras_preparar(HWND v, const wstring &d, void (*p)(const wstring &)) {
+  win = v; pag = p; lista = d + L"\\samples.txt"; FILE *f = nullptr; if (_wfopen_s(&f, lista.c_str(), L"rb") || !f) return; wstring s; wchar_t b[4096]; size_t k; while ((k = fread(b, 2, 4096, f)) > 0) s.append(b, k); fclose(f); size_t i = 0, j; while ((j = s.find(L'\n', i)) != wstring::npos) { if (j > i) rs.push_back({sig++, s.substr(i, j - i)}); i = j + 1; }
 }
 void muestras_orden(const wstring &o) {
   if (o == L"inicio") { for (auto &r : rs) revisar(r); } else if (o == L"carpeta") PostMessageW(win, WM_MUES, 1, 0); // la ventana de Windows se abre fuera del aviso de la pantalla: dentro se quedaría trabada

@@ -131,6 +131,12 @@ static HRESULT creada(HRESULT hr, ICoreWebView2Controller *c) {
   ComPtr<ICoreWebView2_3> w3; if (FAILED(web.As(&w3))) { falta(); return S_OK; }
   w3->SetVirtualHostNameToFolderMapping(L"pulso.example", (dirApp + L"\\web").c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
   w3->SetVirtualHostNameToFolderMapping(L"entrada.example", (dirDatos + L"\\entrada").c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+  // samples del usuario: se leen al usarse, también los de una carpeta recién agregada
+  web->AddWebResourceRequestedFilter(L"https://muestras*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  web->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([](ICoreWebView2 *, ICoreWebView2WebResourceRequestedEventArgs *a) -> HRESULT {
+    ComPtr<ICoreWebView2WebResourceRequest> q; LPWSTR u = nullptr; a->get_Request(&q); if (!q || FAILED(q->get_Uri(&u)) || !u) return S_OK; wstring p = muestras_archivo(u); CoTaskMemFree(u);
+    ComPtr<IStream> f; bool ok = !p.empty() && SUCCEEDED(SHCreateStreamOnFileEx(p.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr, &f)); ComPtr<ICoreWebView2WebResourceResponse> r;
+    if (SUCCEEDED(amb->CreateWebResourceResponse(ok ? f.Get() : nullptr, ok ? 200 : 404, ok ? L"OK" : L"No", L"Access-Control-Allow-Origin: https://pulso.example\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store", &r))) a->put_Response(r.Get()); return S_OK; }).Get(), nullptr);
   // solo la interfaz puede usar el micrófono, y nada puede llevar la ventana a otra dirección
   web->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>([](ICoreWebView2 *, ICoreWebView2PermissionRequestedEventArgs *a) -> HRESULT {
     LPWSTR u = nullptr; COREWEBVIEW2_PERMISSION_KIND k; a->get_Uri(&u); a->get_PermissionKind(&k); bool ok = u && !wcsncmp(u, L"https://pulso.example", 21); CoTaskMemFree(u);
@@ -163,7 +169,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
   WINDOWPLACEMENT w{sizeof w}; DWORD z = sizeof w; bool hay = RegGetValueW(HKEY_CURRENT_USER, KEY, L"ventana", RRF_RT_REG_BINARY, nullptr, &w, &z) == ERROR_SUCCESS && z == sizeof w && w.length == sizeof w;
   if (hay && prueba.empty()) { if (w.showCmd == SW_SHOWMINIMIZED) w.showCmd = SW_SHOWNORMAL; lugar = w; hayLugar = true; w.showCmd = SW_HIDE; SetWindowPlacement(win, &w); } else comoAbrir = prueba.empty() ? SW_SHOWMAXIMIZED : show; SetTimer(win, 8, 12000, nullptr); // si algo demora, la ventana sale igual
   auto decir = [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); }; audio_preparar(win, dirDatos + L"\\entrada", decir); midi_preparar(win, decir);
-  muestras_preparar(win, dirDatos, decir, [](const wstring &n, const wstring &c) { ComPtr<ICoreWebView2_3> w; if (web && SUCCEEDED(web.As(&w))) w->SetVirtualHostNameToFolderMapping(n.c_str(), c.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW); });
+  muestras_preparar(win, dirDatos, decir);
   vst_iniciar(win, dirApp, dirDatos, [](const wstring &s) { if (web) web->PostWebMessageAsString(s.c_str()); });
   SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--autoplay-policy=no-user-gesture-required --js-flags=--max-semi-space-size=4 --disable-features=AudioServiceOutOfProcess --disable-breakpad --disable-extensions --disable-component-update --disable-background-networking --force-gpu-mem-available-mb=256");
   HRESULT r = CreateCoreWebView2EnvironmentWithOptions(nullptr, (dirDatos + L"\\web").c_str(), nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT hr, ICoreWebView2Environment *v) -> HRESULT {
