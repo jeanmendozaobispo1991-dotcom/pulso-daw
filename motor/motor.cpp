@@ -455,6 +455,8 @@ static void fx(Fx &f, float *L, float *R) {
 #define SUELTA(v)
 #endif
 static V *take() { V *b = vs; float bs = 1e30f; for (V &v : vs) { if (!v.k) return &v; float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } SUELTA(*b); return b; }
+static float mv_[10]; // 0 a 5: lo que mueve la modulación; 6 a 9: nivel de cada oscilador
+struct Med { float a[16], p[4]; bool on; void ini(bool q) { on = q; p[0] = p[1] = p[2] = p[3] = 0; } void de(const float *L, int m) { if (on) for (int i = 0; i < m; i++) a[i] = L[i]; } void al(const float *L, int m, int k, float g) { if (on) { float x = 0; for (int i = 0; i < m; i++) x = mx(x, ab(L[i] - a[i])); p[k] = mx(p[k], x * g); } } void fin(float e) { if (on) for (int k = 0; k < 4; k++) mv_[6 + k] = mx(mv_[6 + k], p[k] * e * 1.818f); } };
 // ---------- Prisma: 4 osciladores, 2 filtros, 2 envolventes, 2 LFO y 4 rutas de modulación ----------
 // Q: por oscilador [modo, onda, carácter, semitonos, voces, desafinado, nivel, ancho]; lo demás, en el orden de PQ() en la app.
 // Lo apagado no se calcula, y si el sonido es mono se filtra una sola vez.
@@ -510,7 +512,7 @@ static void pri(V &v, int o) {
   float at = mx(.003f, Q[A1]), pk = v.v * .55f, ra = pk / (at * SR), kd = 1 - ex(-ISR * 3 / Q[D1]), kr = ex(-ISR / mx(.008f, Q[RL1] * .25f)), kb = v.bye ? ex(-ISR / v.tv) : 1;
   float X[7] = {0, 0, 0, 0, v.v, (v.n - 60) / 24, w.rn}, i1 = 16 * ISR / (SPS * Q[L1]), i2 = 16 * ISR / (SPS * Q[L2]); int t1 = (int)Q[F1], t2 = (int)Q[F2];
   bool dc = false, st = false, m2 = Q[EC] != 0; for (int k = 0; k < 4; k++) { dc |= Q[k * 8 + 6] > .003f && (Q[k * 8] == 2 || Q[k * 8] == 4); st |= Q[k * 8 + 6] > .003f && Q[k * 8 + 4] > 1 && Q[k * 8 + 7] > .01f; m2 |= Q[MXS + k * 3] == 1; }
-  float n = 1 + 9 * Q[DV], dg = (1 - .5f * Q[DV]) / th(n); bool dr = Q[DV] > .02f, par = Q[RT] > .5f && t1 && t2;
+  float n = 1 + 9 * Q[DV], dg = (1 - .5f * Q[DV]) / th(n); bool dr = Q[DV] > .02f, par = Q[RT] > .5f && t1 && t2; Med md_; md_.ini(v.ch == scopeCh && visFx == -2);
   while (o < B) {
     int m = B - o < 16 ? B - o : 16; double T = now0 + o * (double)ISR; float tt = T - v.t, u16 = m / 16.f, D[9] = {0};
     if (m2) { if (T >= v.tr) w.e2 *= ex(-m * ISR * 4 / Q[RL2]); else if (!w.st2) { w.e2 += m * ISR / mx(.002f, Q[A2]); if (w.e2 >= 1) { w.e2 = 1; w.st2 = 1; } } else w.e2 += (Q[S2] - w.e2) * (1 - ex(-m * ISR * 3 / Q[D2])); }
@@ -520,8 +522,8 @@ static void pri(V &v, int o) {
     float kt = Q[KT] * (v.n - 60) / 12, fa = cl(Q[C1] * ex2(Q[EC] * w.e2 + D[2] * 5 + kt), 30, 18000), fb = cl(ex2(Q[C2] + (D[2] + D[3]) * 5 + kt), 30, 18000);
     float base = 440 * ex2((v.n + v.nd * o - 69 + D[1] + (v.gl ? v.gl * mx(0, 1 - tt / mx(Q[PGL], .001f)) : 0)) / 12), L[16], R[16], y[16]; for (int i = 0; i < 16; i++) L[i] = R[i] = 0;
     for (int k = 0; k < 4; k++) {
-      const float *q = Q + k * 8; if (q[6] < .003f) continue; int md = (int)q[0], U = md == 5 ? 1 : (int)q[4]; float ch = cl(q[2] + D[4] + Q[MC], 0, 1), wv = cl(q[1] + D[5] + Q[MW], 0, 1) * 2.999f, lv = q[6] * .7f / __builtin_sqrtf(U), f0 = base * ex2(q[3] / 12);
-      if (md == 5) { float a = ch * ch; for (int i = 0; i < m; i++) { float x = rnd(); w.ns += (x - w.ns) * .12f; y[i] = (w.ns * 2.2f * (1 - a) + x * a) * lv; } for (int i = 0; i < m; i++) L[i] += y[i]; if (st) for (int i = 0; i < m; i++) R[i] += y[i]; continue; }
+      const float *q = Q + k * 8; if (q[6] < .003f) continue; md_.de(L, m); int md = (int)q[0], U = md == 5 ? 1 : (int)q[4]; float ch = cl(q[2] + D[4] + Q[MC], 0, 1), wv = cl(q[1] + D[5] + Q[MW], 0, 1) * 2.999f, lv = q[6] * .7f / __builtin_sqrtf(U), f0 = base * ex2(q[3] / 12);
+      if (md == 5) { float a = ch * ch; for (int i = 0; i < m; i++) { float x = rnd(); w.ns += (x - w.ns) * .12f; y[i] = (w.ns * 2.2f * (1 - a) + x * a) * lv; } for (int i = 0; i < m; i++) L[i] += y[i]; if (st) for (int i = 0; i < m; i++) R[i] += y[i]; md_.al(L, m, k, 1.43f); continue; }
       int wi = (int)wv; float fr = wv - wi, ix = ch * ch * 1.2f, rt = md == 2 ? 1 + ch * 7 : 1; const float *ta = wav(wi, f0 * (md == 1 ? 1 + ix * 7 : md == 3 ? 2 : rt)), *tz = fr > .02f ? wav(wi + 1 > 3 ? 3 : wi + 1, f0 * (md == 1 ? 1 + ix * 7 : md == 3 ? 2 : rt)) : ta;
       for (int i = 0; i < U; i++) {
         float x = U > 1 ? 2.f * i / (U - 1) - 1 : 0, f = f0 * ex2((x * q[5] * .5f * mx(0, 1 + D[8] * 2) + (k - 1.5f) * .8f * (U > 1)) / 1200); u32 p = w.ph[k * 9 + i], in = U32(f * ISR * 4294967296.f);
@@ -537,6 +539,7 @@ static void pri(V &v, int o) {
         w.ph[k * 9 + i] = p;
         if (st) { float pn = x * q[7] * (k & 1 ? -1 : 1), a = lv * __builtin_sqrtf(1 - pn), b = lv * __builtin_sqrtf(1 + pn); for (int j = 0; j < m; j++) { L[j] += y[j] * a; R[j] += y[j] * b; } } else for (int j = 0; j < m; j++) L[j] += y[j] * lv;
       }
+      md_.al(L, m, k, 1.43f);
     }
     if (dc) { const float a = 90 * ISR; for (int i = 0; i < m; i++) { w.dl += (L[i] - w.dl) * a; L[i] -= w.dl; } if (st) for (int i = 0; i < m; i++) { w.dr += (R[i] - w.dr) * a; R[i] -= w.dr; } } // quita el desplazamiento de Sync y Vocal
     if (par) { float l[16], r_[16]; for (int i = 0; i < m; i++) { l[i] = L[i]; r_[i] = R[i]; } pf(t1, fa, Q[R1], L, R, m, st, w.f1, comb_[id][0], w.cw); pf(t2, fb, Q[R2], l, r_, m, st, w.f2, comb_[id][1], w.cw); for (int i = 0; i < m; i++) { L[i] = (L[i] + l[i]) * .7f; R[i] = (R[i] + r_[i]) * .7f; } }
@@ -550,14 +553,14 @@ static void pri(V &v, int o) {
     }
     o += m;
   }
-  if ((v.rel && v.e < 2e-5f) || v.kg < 1e-4f || (v.st && Q[S1] < .002f && v.e < 2e-5f)) v.k = 0;
+  md_.fin(v.e * v.kg); if ((v.rel && v.e < 2e-5f) || v.kg < 1e-4f || (v.st && Q[S1] < .002f && v.e < 2e-5f)) v.k = 0;
 }
 // ---------- Marea: 2 osciladores de tabla de ondas con deformación, sub, ruido, filtro, 2 envolventes y 2 LFO dibujados ----------
 // Q: por oscilador (10) [tabla, posición, deformación, cantidad, semitonos, voces, desafinado, nivel, ancho]; lo demás en el orden de MQ() en la app; 72 y 136: LFO en 64 valores.
 // Cada tabla trae 16 ondas y cada onda 11 versiones con menos armónicos, para que los agudos no ensucien.
 enum { SBL = 20, SBO, NOL, NOC, MFT, MCU, MRE, MEC, MKT, MDV, MA1, MD1, MS1, MR1, MA2, MD2, MS2, MR2, ML1, MM1, ML2, MM2, MMX, MMO = 60, MGL, MPV, MPW, MPC, MPM, MFV, LU = 72 };
 static const int MO[11] = {0, 2048, 4096, 6144, 8192, 9216, 9728, 9984, 10112, 10240, 10368}, MB[11] = {11, 11, 11, 11, 10, 9, 8, 7, 7, 7, 7}, MST = 10496;
-static float *mt[64]; static float mv_[6]; EX void wtab(int i, float *p) { mt[i] = p; } EX float *marP() { return mv_; }
+static float *mt[64]; EX void wtab(int i, float *p) { mt[i] = p; } EX float *marP() { return mv_; }
 struct Tb { const float *a, *b; float fr; int sh, bt; u32 mk; };
 IN Tb tbl(int t, float pos, float f) { int m = (int)__builtin_ceilf(lg2(2050 * f * ISR)); m = m < 0 ? 0 : m > 10 ? 10 : m; float x = cl(pos, 0, 1) * 15; int i = (int)x; if (i > 14) i = 14; const float *p = mt[t] + MO[m]; return {p + i * MST, p + (i + 1) * MST, x - i, 32 - MB[m], MB[m], (1u << MB[m]) - 1}; }
 // cuatro muestras de una vez: la mayor parte del gasto de un sinte con muchas voces está aquí
@@ -584,7 +587,7 @@ static void mar(V &v, int o) {
   float X[7] = {0, 0, 0, 0, v.v, (v.n - 60) / 24, w.rn}; int ft = (int)Q[MFT]; bool st = false, m2 = Q[MEC] != 0, use[2] = {false, false};
   bool on[2]; for (int k = 0; k < 2; k++) { const float *q = Q + k * 10; on[k] = mt[(int)q[0]] != nullptr && q[7] > .003f; st |= on[k] && q[5] > 1 && q[8] > .01f; }
   for (int k = 0; k < 6; k++) { int s = (int)Q[MMX + k * 3]; m2 |= s == 1; if (s == 2 || s == 3) use[s - 2] = true; int d = (int)Q[MMX + k * 3 + 1]; if (s && (d == 10 || d == 11) && mt[(int)Q[(d - 10) * 10]]) on[d - 10] = true; }
-  float n = 1 + 9 * Q[MDV], dg = (1 - .5f * Q[MDV]) / th(n); bool dr = Q[MDV] > .02f, see = v.ch == scopeCh && v.age == ages;
+  float n = 1 + 9 * Q[MDV], dg = (1 - .5f * Q[MDV]) / th(n); bool dr = Q[MDV] > .02f, see = v.ch == scopeCh && v.age == ages; Med md_; md_.ini(v.ch == scopeCh && visFx == -2);
   while (o < B) {
     int m = B - o < 16 ? B - o : 16; double T = now0 + o * (double)ISR; float tt = T - v.t, D[14] = {0};
     if (m2) { if (T >= v.tr) w.e2 *= ex(-m * ISR * 4 / Q[MR2]); else if (!w.st2) { w.e2 += m * ISR / mx(.002f, Q[MA2]); if (w.e2 >= 1) { w.e2 = 1; w.st2 = 1; } } else w.e2 += (Q[MS2] - w.e2) * (1 - ex(-m * ISR * 3 / Q[MD2])); X[1] = w.e2; }
@@ -595,7 +598,7 @@ static void mar(V &v, int o) {
     float ps[2], wc[2], f0[2]; for (int k = 0; k < 2; k++) { const float *q = Q + k * 10; ps[k] = cl(q[1] + D[3 + k] + Q[MPW], 0, 1); wc[k] = cl(q[3] + D[5 + k] + Q[MPC], 0, 1); f0[k] = base * ex2(q[4] / 12); }
     if (see) { mv_[0] = ps[0]; mv_[1] = ps[1]; mv_[2] = wc[0]; mv_[3] = wc[1]; mv_[4] = v.lf; mv_[5] = w.lf2; }
     for (int k = 0; k < 2; k++) {
-      const float *q = Q + k * 10; float lv0 = cl(q[7] + D[10 + k], 0, 1); if (!on[k] || lv0 < .003f) continue; int U = (int)q[5], wm = (int)q[2]; float a = wc[k], lv = lv0 * .7f / __builtin_sqrtf(U), sl = 1, dd = .5f; if (a < .004f) wm = 0;
+      const float *q = Q + k * 10; float lv0 = cl(q[7] + D[10 + k], 0, 1); if (!on[k] || lv0 < .003f) continue; md_.de(L, m); int U = (int)q[5], wm = (int)q[2]; float a = wc[k], lv = lv0 * .7f / __builtin_sqrtf(U), sl = 1, dd = .5f; if (a < .004f) wm = 0;
       if (wm == 1) sl = 1 + 7 * a; else if (wm == 2) { dd = .5f - .46f * a; sl = .5f / dd; } else if (wm == 3) { dd = 1 - .94f * a; sl = 1 / dd; } else if (wm == 4) sl = 1 + a; else if (wm == 5) sl = 1 + 7 * a * a;
       if (wm == 5) { int j2 = 1 - k; u32 p = w.ph[19 + k], in = U32(f0[j2] * ISR * 4294967296.f); if (mt[(int)Q[j2 * 10]]) { Tb t = tbl((int)Q[j2 * 10], ps[j2], f0[j2]); for (int j = 0; j < m; j++) { z[j] = tl(t, p); p += in; } } else for (int j = 0; j < m; j++) { z[j] = s01(p); p += in; } w.ph[19 + k] = p; float g = a * a * 1.6f; for (int j = 0; j < m; j++) { z[j] *= g; z[j] -= __builtin_floorf(z[j]); } }
       Tb t = tbl((int)q[0], ps[k], f0[k] * sl); if (D[3 + k] == 0 && Q[MPW] == 0) { if (t.fr < .06f) t.fr = 0; else if (t.fr > .94f) { t.a = t.b; t.fr = 0; } }
@@ -614,9 +617,10 @@ static void mar(V &v, int o) {
         w.ph[k * 9 + i] = p;
         if (st) { float pn = x * q[8] * (k ? -1 : 1), g = lv * __builtin_sqrtf(1 - pn), h = lv * __builtin_sqrtf(1 + pn); for (int j = 0; j < m; j++) { L[j] += y[j] * g; R[j] += y[j] * h; } } else for (int j = 0; j < m; j++) L[j] += y[j] * lv;
       }
+      md_.al(L, m, k, 1.43f);
     }
-    if (Q[SBL] > .003f) { u32 p = w.ph[18], in = U32(base * ex2(Q[SBO] / 12) * ISR * 4294967296.f); float g = Q[SBL] * .6f; for (int j = 0; j < m; j++) { float x = s01(p) * g; L[j] += x; R[j] += x; p += in; } w.ph[18] = p; }
-    if (Q[NOL] > .003f) { float a = Q[NOC] * Q[NOC], g = Q[NOL] * .6f; for (int j = 0; j < m; j++) { float x = rnd(); w.ns += (x - w.ns) * .12f; x = (w.ns * 2.2f * (1 - a) + x * a) * g; L[j] += x; R[j] += x; } }
+    if (Q[SBL] > .003f) { md_.de(L, m); u32 p = w.ph[18], in = U32(base * ex2(Q[SBO] / 12) * ISR * 4294967296.f); float g = Q[SBL] * .6f; for (int j = 0; j < m; j++) { float x = s01(p) * g; L[j] += x; R[j] += x; p += in; } w.ph[18] = p; md_.al(L, m, 2, 1.67f); }
+    if (Q[NOL] > .003f) { md_.de(L, m); float a = Q[NOC] * Q[NOC], g = Q[NOL] * .6f; for (int j = 0; j < m; j++) { float x = rnd(); w.ns += (x - w.ns) * .12f; x = (w.ns * 2.2f * (1 - a) + x * a) * g; L[j] += x; R[j] += x; } md_.al(L, m, 3, 1.67f); }
     { const float a = 60 * ISR; for (int i = 0; i < m; i++) { w.dl += (L[i] - w.dl) * a; L[i] -= w.dl; } if (st) for (int i = 0; i < m; i++) { w.dr += (R[i] - w.dr) * a; R[i] -= w.dr; } }
     if (ft) pf(ft, cl(Q[MCU] * ex2(Q[MEC] * w.e2 + D[2] * 5 + Q[MKT] * (v.n - 60) / 12), 30, 18000), cl(Q[MRE] + D[12], 0, 1), L, R, m, st, w.f1, comb_[id][0], w.cw, cl(Q[MFV] + D[13], 0, 1));
     w.cw += m; if (dr) { for (int i = 0; i < m; i++) L[i] = th(L[i] * .8f * n) * dg; if (st) for (int i = 0; i < m; i++) R[i] = th(R[i] * .8f * n) * dg; }
@@ -627,7 +631,7 @@ static void mar(V &v, int o) {
     { float *__restrict l = c.L + o, *__restrict r = c.R + o; float ga = w.gl, gb = w.gr; for (int j = 0; j < m; j++) { float t = j + 1; l[j] += L[j] * E[j] * (ga + da * t); r[j] += rr[j] * E[j] * (gb + db_ * t); } w.gl = ga + da * m; w.gr = gb + db_ * m; }
     o += m;
   }
-  if ((v.rel && v.e < 6e-5f) || v.kg < 1e-4f || (v.st && Q[MS1] < .002f && v.e < 6e-5f)) v.k = 0;
+  md_.fin(v.e * v.kg); if ((v.rel && v.e < 6e-5f) || v.kg < 1e-4f || (v.st && Q[MS1] < .002f && v.e < 6e-5f)) v.k = 0;
 }
 static void start(const Ev &e) {
 #ifdef PULSO_VST
@@ -660,7 +664,7 @@ static void start(const Ev &e) {
 static void syn(V &v, int o) {
   Ch &c = C[v.ch]; float *P = c.P; c.used = 1; float at = mx(.003f, P[A_]), ra = v.v * .55f / (at * SR), pk = v.v * .55f, kd = 1 - ex(-ISR * 3 / P[D_]), kr = ex(-ISR / mx(.008f, P[R_] * .25f)), kb = v.bye ? ex(-ISR / v.tv) : 1;
   float oL[16], oR[16], hi = cl(P[CUT] + P[ENV] * (.4f + .6f * v.v), 40, 18000), lo = cl(P[CUT], 40, 18000); int ft = (int)P[FT];
-  float Q = ft == 1 ? mx(.1f, P[RES]) : db(P[RES]), lr = 1 / (SPS * P[LR]), n = 1 + .45f * 20 * P[DRV], dg = (1 - .025f * 20 * P[DRV]) / th(n);
+  float Q = ft == 1 ? mx(.1f, P[RES]) : db(P[RES]), lr = 1 / (SPS * P[LR]), n = 1 + .45f * 20 * P[DRV], dg = (1 - .025f * 20 * P[DRV]) / th(n); Med md_; md_.ini(v.ch == scopeCh && visFx == -2);
   while (o < B) {
     int m = B - o < 16 ? B - o : 16; double T = now0 + o * (double)ISR; float tt = T - v.t, lf = sn(v.lf); v.lf += lr * m * ISR; if (v.lf > 1) v.lf -= 1;
     float la = P[LA], pit = P[LT] == 1 ? 2.f * la * lf : 0, cm = P[LT] == 0 ? ex2(la * lf * 2.1666667f) : 1, tr1 = P[LT] == 2 ? 1 - .5f * la + .5f * la * lf : 1, tr0 = v.tv && !v.bye ? v.tv : tr1; if (!v.bye) v.tv = mx(tr1, 1e-6f); else tr0 = tr1;
@@ -668,7 +672,7 @@ static void syn(V &v, int o) {
     float g = v.gl ? v.gl * mx(0, 1 - tt / mx(P[GL], .001f)) : 0, base = 440 * ex2((v.n + v.nd * o - 69 + g + pit) / 12);
     for (int i = 0; i < m; i++) oL[i] = oR[i] = 0;
     for (int k = 0; k < 2; k++) {
-      int u = v.u[k]; if (!u) continue; float mixg = (k ? P[MIX] : 1 - P[MIX]) / __builtin_sqrtf(u), f0 = base * ex2(P[O1 + k]); int w = (int)P[W1 + k];
+      int u = v.u[k]; if (!u) continue; md_.de(oL, m); float mixg = (k ? P[MIX] : 1 - P[MIX]) / __builtin_sqrtf(u), f0 = base * ex2(P[O1 + k]); int w = (int)P[W1 + k];
       for (int i = 0; i < u; i++) {
         float x = u > 1 ? 2.f * i / (u - 1) - 1 : 0, ct = u > 1 ? x * P[DET] * .5f + (k ? 1.5f : -1.5f) : (k ? .5f : -.5f) * P[DET], f = f0 * ex2(ct / 1200), pn = u > 1 ? x * P[WID] * (k ? -1 : 1) : 0;
         float gl = mixg * __builtin_sqrtf(1 - pn), gr = mixg * __builtin_sqrtf(1 + pn); u32 ph = v.ph[k * 7 + i], in = U32(f * ISR * 4294967296.f); const float *t = sinT;
@@ -676,8 +680,9 @@ static void syn(V &v, int o) {
         for (int j = 0; j < m; j++) { u32 q = ph >> 21; float r = (ph & 0x1fffff) * 4.76837e-7f, y = t[q] + (t[q + 1] - t[q]) * r; oL[j] += y * gl; oR[j] += y * gr; ph += in; }
         v.ph[k * 7 + i] = ph;
       }
+      md_.al(oL, m, k, 1);
     }
-    if (P[NOI] > 0) for (int j = 0; j < m; j++) { float y = rnd() * P[NOI] * .5f; oL[j] += y; oR[j] += y; }
+    if (P[NOI] > 0) { md_.de(oL, m); for (int j = 0; j < m; j++) { float y = rnd() * P[NOI] * .5f; oL[j] += y; oR[j] += y; } md_.al(oL, m, 2, 2); }
     Svf q = svf((lo + (hi - lo) * v.fe) * cm, Q); float dt = (tr1 - tr0) / m; bool dr = P[DRV] > .02f;
     for (int j = 0; j < m; j++) {
       float a = sv(q, oL[j], v.l1, v.l2, ft), b = sv(q, oR[j], v.r1, v.r2, ft);
@@ -688,7 +693,7 @@ static void syn(V &v, int o) {
     }
     o += m;
   }
-  if ((v.rel && v.e < 2e-5f) || v.kg < 1e-4f || (v.st && P[S_] < .002f && v.e < 2e-5f)) v.k = 0;
+  md_.fin(v.e * v.kg); if ((v.rel && v.e < 2e-5f) || v.kg < 1e-4f || (v.st && P[S_] < .002f && v.e < 2e-5f)) v.k = 0;
 }
 static void smp(V &v, int o) {
   Slot &s = SL[v.sl]; Ch &c = C[v.ch]; if (!s.d) { v.k = 0; return; } c.used = 1; float kb = v.bye ? ex(-ISR / v.tv) : 1, a = v.v * v.amp / 32768, fi = 1 / (v.fi * SR), fo = v.fo ? v.inc > 0 ? 1 / (v.fo * SR * (float)v.inc) : 0 : 0;

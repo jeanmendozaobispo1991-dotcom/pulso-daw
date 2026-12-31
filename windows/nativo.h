@@ -87,7 +87,7 @@ struct Huesped {
     int N = sn < 1 ? 1 : sn > 4096 ? 4096 : sn; static float w[4096]; float *r = scopeP(); uint32_t b = (uint32_t)(int64_t)(nb * B) + 4096 - N; for (int i = 0; i < N; i++) w[i] = r[(b + i) & 4095]; o.floats(w, N);
     o.num(voices()); o.lista(2); o.num(tunIn()); o.num(tunOut()); o.lista(2); o.num(duckP()); o.num(duckG());
     if (vf == -1) o.nada(); else { o.lista(3); o.num(histW()); o.floats(histP(), 96); o.floats(bandP(), 6); }
-    if (vf == -2) o.floats(marP(), 6); else o.nada();
+    if (vf == -2) { o.floats(marP(), 10); for (int i = 6; i < 10; i++) marP()[i] = 0; } else o.nada();
     if (!sp) o.nada(); else {
       uint32_t e = spPos(), n = e - sw; if (n > 8064) n = 8064; sw = e; int h2 = sp3 ? 2 : 1; o.lista(spn * h2); static float c[8064];
       for (int q = 0; q < spn; q++) for (int h = 0; h < h2; h++) { int i = q * 2 + h; float *r2 = spRing(i), *k = spPk(i); for (uint32_t j = 0; j < n; j++) c[j] = r2[(e - n + j) & 8191]; o.lista(3); o.floats(c, n); o.floats(spMs(i), 66); o.floats(k, 66); memset(k, 0, 66 * 4); } }
