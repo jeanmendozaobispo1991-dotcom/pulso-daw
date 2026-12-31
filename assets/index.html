@@ -2105,7 +2105,7 @@ const A={
  cdup(){sw(()=>{const t=T(),q={...JSON.parse(JSON.stringify(t)),id:uid(),name:t.name+' 2',color:COL[S.ch.length%8]};S.ch.push(q);S.pats.forEach(p=>{if(p.n[t.id])p.n[q.id]=JSON.parse(JSON.stringify(p.n[t.id]))});cur=q.id})},
  cdel(){if(RK().length<2)return toast('Tiene que quedar al menos un sonido.');sw(()=>{const t=T();S.ch=S.ch.filter(q=>q!=t);S.pats.forEach(p=>delete p.n[t.id]);cur=RK()[0].id;roll=0});toast('Sonido borrado. Puedes deshacer.')},
  /* grupos y rutas */
- rmd(){rm^=1;draw();if(rm)$('.sp.src')?.scrollIntoView({inline:'nearest'})},
+ rmd(){if(DSK)return RU?ruX():A.ruo();rm^=1;draw();if(rm)$('.sp.src')?.scrollIntoView({inline:'nearest'})},
  rtg(id){const c=CH(),o=rt(c),nm=id=='*'?'Máster':byId(id).name;push();if(o[id]===undefined)o[id]=1;else delete o[id];c.sn=o;eng&&eng.sync();draw();toast(o[id]===undefined?Object.keys(o).length?c.name+' ya no va a '+nm:c.name+' no suena, pero puede disparar el Ducking.':c.name+' también va a '+nm)},
  fold(id){byId(id).fold^=1;save();draw()},
  gnew(){const m=new Set();if(!ms&&CH().type!='bus')m.add(CH().id);A.gs={m,n:'Grupo '+(S.ch.filter(q=>q.type=='bus').length+1)};A.gsh()},
