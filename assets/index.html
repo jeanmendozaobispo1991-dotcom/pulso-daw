@@ -3084,7 +3084,7 @@ Eng.prototype.desl=function(q){return play.pat?!!P().n[q.id]?.some(n=>n.g):S.pat
 /* ---- redibujar solo Pulse MIDI y los bloques de ese patrón ---- */
 let rFt=0;
 function rFast(){if(!mrQ()||zone||PLH===''&&!$('#pl')?.firstChild)return 0;const ed=$('#ed'),t=T(),p=P(),A=NT(t);if(ed.dataset.w!=t.id||ed.dataset.l!=p.len||ed.dataset.p!=p.id||!!+ed.dataset.n!=!!A.length)return 0;
- const ek=[ed.dataset.w,ed.scrollTop,ed.scrollLeft],c=ed.closest('.pnc'),k=ed.dataset.k_;PMI_.delete(p);PC.clear();c.innerHTML=kIn('roll',()=>rollV());const e=$('#ed');e.dataset.k_=k;kIn('roll',()=>bindRoll(ek));mrPl();bdraw();
+ const ek=[ed.dataset.w,ed.scrollTop,ed.scrollLeft],c=ed.closest('.pnc'),k=ed.dataset.k_;PMI_.delete(p);PC.clear();const g=$('#gr'),H=kIn('roll',()=>rollV());if(c._h===H&&g._H===H&&kIn('roll',()=>nvD())){mrPl();bdraw()}else{c.innerHTML=c._h=H;$('#gr')._H=H;const e=$('#ed');e.dataset.k_=k;kIn('roll',()=>bindRoll(ek));mrPl();bdraw()}
  clearTimeout(rFt);rFt=setTimeout(()=>{if(!DSK)return;mnP();if(play)hot=performance.now()+100},play?220:60);return 1}
 const rdraw=()=>{rFast()||draw()};
 /* ---- piano de la izquierda: suena mientras se presiona; con Ctrl elige las notas de ese tono ---- */
@@ -3105,14 +3105,20 @@ const txS=(e,y)=>{const f=e.firstChild;if(f&&f.nodeType==3&&!f.nextSibling){if(f
  Pulse Stage: cada bloque existe, pero su miniatura o su onda se dibuja cuando se acerca a la vista. */
 let NVD=0,nvQ=0,mnQ=0,MNE=null,MNI=null;
 for(const k of['pointerdown','pointerup','pointercancel'])addEventListener(k,()=>NVD=k=='pointerdown'?1:0,true);
-const nvOn=()=>DSK&&!AR&&NT(T()).length>240,nvR=()=>{const e=$('#ed');if(!e)return null;const w=Math.max(200,e.clientWidth-46),x=e.scrollLeft;return[(x-w*.25)/RW,(x+w*1.25)/RW]},vlI=(n,i)=>`<i data-v="${i}" class="${NS.has(n)?'se':''} ${VLM&&vlX(n)<0?'dn_':''}" style="left:calc(var(--w)*${n.s});${vlY(n)}"></i>`;
+const nvOn=()=>DSK&&!AR,nvR=()=>{const e=$('#ed');if(!e)return null;const w=Math.max(200,e.clientWidth-46),x=e.scrollLeft;return[(x-w*.25)/RW,(x+w*1.25)/RW]},vlI=(n,i)=>`<i data-v="${i}" class="${NS.has(n)?'se':''} ${VLM&&vlX(n)<0?'dn_':''}" style="left:calc(var(--w)*${n.s});${vlY(n)}"></i>`;
 function nvP(f){if(!nvOn())return;const g=$('#gr'),v=$('.vli'),r=nvR();if(!g||!r)return;if(!f&&g._r&&r[0]>=g._r[0]-1&&r[1]<=g._r[1]+1&&g._w==RW)return;
  /* tramo un poco más ancho que lo visible: así no se rehace en cada pixel */
- const m=(r[1]-r[0])*.2,a=r[0]-m,b=r[1]+m,A=NT(T()),N=g._n||(g._n=new Map()),V=v&&(v._n||(v._n=new Map())),hn=[],hv=[],ia=[],iv=[];g._r=[a,b];g._w=RW;
+ const m=(r[1]-r[0])*.2,a=r[0]-m,b=r[1]+m,A=NT(T()),N=g._n||(g._n=new Map()),V=v&&(v._n||(v._n=new Map())),hn=[],hv=[],ia=[],iv=[];g._r=[a,b];g._w=RW;g._A=A;
  if(!NVD){for(const[i,e]of N){const n=A[i];if(!n||n.s>b||n.s+n.l<a){e.remove();N.delete(i)}}if(V)for(const[i,e]of V){const n=A[i];if(!n||n.s>b||n.s<a){e.remove();V.delete(i)}}}
- for(let i=0;i<A.length;i++){const n=A[i];if(n.s>b||n.s+n.l<a)continue;if(!N.has(i)&&!(NVD&&NS.has(n)&&NS.size>1)){hn.push(nd(n,i));ia.push(i)}if(V&&n.s>=a&&!V.has(i)){hv.push(vlI(n,i));iv.push(i)}}
- if(hn.length){const p=g.querySelector(':scope>.ph'),k=p.previousElementSibling;p.insertAdjacentHTML('beforebegin',hn.join(''));let e=k.nextElementSibling;for(const i of ia){N.set(i,e);e=e.nextElementSibling}}
- if(hv.length){const k=v.lastElementChild;v.insertAdjacentHTML('beforeend',hv.join(''));let e=k?k.nextElementSibling:v.firstElementChild;for(const i of iv){V.set(i,e);e=e.nextElementSibling}}}
+ for(let i=0;i<A.length;i++){const n=A[i];if(n.s>b||n.s+n.l<a)continue;if(!N.has(i)&&!(NVD&&NS.has(n)&&NS.size>1)){const h=nd(n,i);hn.push(h);ia.push([i,h])}if(V&&n.s>=a&&!V.has(i)){const h=vlI(n,i);hv.push(h);iv.push([i,h])}}
+ if(hn.length){const p=g.querySelector(':scope>.ph'),k=p.previousElementSibling;p.insertAdjacentHTML('beforebegin',hn.join(''));let e=k.nextElementSibling;for(const[i,h]of ia){e._h=h;N.set(i,e);e=e.nextElementSibling}}
+ if(hv.length){const k=v.lastElementChild;v.insertAdjacentHTML('beforeend',hv.join(''));let e=k?k.nextElementSibling:v.firstElementChild;for(const[i,h]of iv){e._h=h;V.set(i,e);e=e.nextElementSibling}}
+ /* mismo orden de siempre: así se enciman igual */
+ const ord=(M,ia,pon)=>{if(!ia.length||NVD)return;const mn=ia[0][0];let d=0;for(const i of M.keys())if(i>mn&&i<1e9){if(d&&i<d){d=-1;break}d=i}if(d==-1){const K=[...M].sort((x,y)=>x[0]-y[0]);M.clear();for(const[i,e]of K)M.set(i,e);pon(K.map(q=>q[1]))}};ord(N,ia,L=>g.querySelector(':scope>.ph').before(...L));if(V)ord(V,iv,L=>v.append(...L))}
+/* después de un cambio con teclas o botones: solo se rehacen las notas que cambiaron */
+addEventListener('pointerdown',e=>{const g=$('#gr'),w=g&&g.closest('.pnc');if(w&&w.contains(e.target)&&e.target.closest('#gr,#vl,.yqb'))g._t=1},true);
+function nvD(){const g=$('#gr'),v=$('.vli'),A=NT(T());if(!g||!v||!g._n||!v._n||g._t||g._A!==A||g._w!=RW||g._N!==undefined&&g._N!=A.length)return 0;
+ const pone=(M,f)=>{for(const[i,e]of M){const n=A[i],h=f(n,i);if(e._h===h)continue;e.insertAdjacentHTML('afterend',h);const q=e.nextElementSibling;q._h=h;e.remove();M.set(i,q)}};pone(g._n,nd);pone(v._n,vlI);nvP(1);return 1}
 const nvS=()=>{if(!nvQ)nvQ=requestAnimationFrame(()=>{nvQ=0;nvP()})},vliE=(c,i)=>c.querySelector(`[data-v="${i}"]`),notE=i=>$(`#gr .n[data-i="${i}"]`);
 /* miniaturas y ondas */
 function mnP(){const a=$('#arr');if(!a||!DSK)return;const I=$('#in');if(MNI!=I||!MNE){MNI=I;MNE=new Map();for(const e of I.querySelectorAll('.cl'))MNE.set(e.dataset.c,e)}
