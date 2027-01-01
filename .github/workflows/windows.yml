@@ -1,11 +1,10 @@
 name: Compilar Windows
 on:
   push:
-    branches: [main, prueba-pc]
+    branches: [limite]
   workflow_dispatch:
 permissions:
   contents: write
-concurrency: windows
 jobs:
   windows:
     runs-on: windows-2022
@@ -76,6 +75,10 @@ jobs:
   # la máquina de pruebas no trae tarjeta de sonido: se instala una virtual y se comprueba la salida de verdad
   salida:
     needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        nuc: [4, 3]
     runs-on: windows-2022
     continue-on-error: true
     permissions:
@@ -100,47 +103,23 @@ jobs:
           foreach ($h in 'HKLM:','HKCU:') { foreach ($q in '','\NonPackaged') { $r = "$h\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$q"; New-Item $r -Force | Out-Null; Set-ItemProperty $r Value Allow } }
           Start-Service audiosrv; Start-Sleep 3
           Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
-      - name: Tocar por la salida
+      - name: Limite
+        timeout-minutes: 55
         run: |
           Start-Process inst\Pulso-Windows.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          mkdir prueba | Out-Null; Copy-Item windows\prueba.json prueba\prueba.pulso
-          $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Pulso no respondió' }
-          Get-Content prueba\resultado.txt; Get-Content prueba\motor.txt
-          # modo rápido, y se corta el servicio de sonido en plena canción: tiene que volver solo
-          $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList '--rapido', "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
-          Start-Sleep 9; Restart-Service audiosrv -Force
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Pulso no respondió' }
-          Get-Content prueba\resultado.txt; Get-Content prueba\motor.txt
-      - name: Plugins de verdad
-        run: |
-          $u = (Invoke-RestMethod https://api.github.com/repos/surge-synthesizer/releases-xt/releases/latest).assets | Where-Object { $_.name -match 'win64.*pluginsonly.*zip$' } | Select-Object -First 1
-          Write-Host $u.name; Invoke-WebRequest $u.browser_download_url -OutFile s.zip; Expand-Archive s.zip s
-          $d = 'C:\Program Files\Common Files\VST3'; mkdir $d -Force | Out-Null
-          Get-ChildItem s -Recurse -Filter *.vst3 | Where-Object { $_.FullName -notmatch '\.vst3\\' } | ForEach-Object { Write-Host $_.FullName; Copy-Item $_.FullName $d -Recurse -Force }
-          try { $x = (Invoke-RestMethod https://api.github.com/repos/asb2m10/dexed/releases/latest).assets; Write-Host "busca dexed $($x.name -join ' ')"; $z = $x | Where-Object { $_.name -match 'win.*zip$' } | Select-Object -First 1; Invoke-WebRequest $z.browser_download_url -OutFile dx.zip; Expand-Archive dx.zip dx; Get-ChildItem dx -Recurse -Filter *.vst3 | Where-Object { $_.FullName -notmatch '\.vst3\\' } | ForEach-Object { Write-Host "busca $($_.FullName)"; Copy-Item $_.FullName $d -Recurse -Force } } catch { Write-Host "busca dexed no: $_" }
-          Set-Content "$d\Roto.vst3" 'esto no es un plugin'
-          mkdir 'C:\Musica\Mis plugins' -Force | Out-Null; Move-Item "$d\Surge XT Effects.vst3" 'C:\Musica\Mis plugins\'; mkdir 'C:\Program Files\VSTPlugins' -Force | Out-Null; Set-Content 'C:\Program Files\VSTPlugins\viejo.dll' 'x'
-          Remove-Item "$env:LOCALAPPDATA\Pulso\plugins.txt", "$env:LOCALAPPDATA\Pulso\escaneo.txt", "$env:LOCALAPPDATA\Pulso\carpetas.txt" -ErrorAction SilentlyContinue
-          mkdir 'C:\Mis samples #1\Kicks ñ' -Force | Out-Null; Copy-Item C:\Windows\Media\*.wav 'C:\Mis samples #1\Kicks ñ' -ErrorAction SilentlyContinue; Copy-Item windows\prueba.json 'C:\Mis samples #1\no.txt'; mkdir 'C:\Otra carpeta' -Force | Out-Null; Copy-Item C:\Windows\Media\*.wav 'C:\Otra carpeta' -ErrorAction SilentlyContinue; if (-not (Test-Path 'C:\Otra carpeta\*.wav')) { [IO.File]::WriteAllBytes('C:\Otra carpeta\a.wav', (New-Object byte[] 2000)); [IO.File]::WriteAllBytes('C:\Mis samples #1\Kicks ñ\a.wav', (New-Object byte[] 2000)) }
-          Copy-Item windows\prueba_vst.js "$env:LOCALAPPDATA\Programs\Pulso\"
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          Add-Type 'using System.Runtime.InteropServices; public class M { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, int e); [DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, int e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr a, int x, int y, int w, int g, uint f); [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out R r); public struct R { public int l, t, r, b; } }'
-          function Foto($n) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0, 0, 0, 0, $m.Size); $j = New-Object IO.MemoryStream; $m.Save($j, [Drawing.Imaging.ImageFormat]::Jpeg); $t = [Convert]::ToBase64String($j.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 8000) { Write-Host "$n $($t.Substring($k, [Math]::Min(8000, $t.Length - $k)))" } }
+          mkdir prueba | Out-Null; Copy-Item windows\prueba.json prueba\prueba.pulso; Copy-Item windows\prueba_vst.js "$env:LOCALAPPDATA\Programs\Pulso\"
+          (Get-CimInstance Win32_Processor | ForEach-Object { "LIM cpu $($_.Name) nucleos $($_.NumberOfCores) hilos $($_.NumberOfLogicalProcessors)" })
+          Add-Type 'using System; using System.Runtime.InteropServices; public class L { [DllImport("kernel32")] static extern IntPtr VirtualAlloc(IntPtr a, UIntPtr n, uint t, uint p); [DllImport("kernel32")] static extern bool VirtualLock(IntPtr a, UIntPtr n); [DllImport("kernel32")] static extern bool SetProcessWorkingSetSize(IntPtr h, IntPtr a, IntPtr b); public static int Toma(long mb) { SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, (IntPtr)((mb + 600) << 20), (IntPtr)((mb + 1200) << 20)); int k = 0; for (long i = 0; i < mb / 64; i++) { var p = VirtualAlloc(IntPtr.Zero, (UIntPtr)(64u << 20), 0x3000, 4); if (p != IntPtr.Zero && VirtualLock(p, (UIntPtr)(64u << 20))) k += 64; } return k; } }'
+          $tot = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB); $q = [L]::Toma($tot - 8192)
+          Write-Host "LIM memoria $tot MB, ocupados $q MB, quedan como $($tot - $q) MB; libre $([math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB)) MB"
+          if (${{ matrix.nuc }} -eq 3) { [Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = 7 }
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Pulso\Pulso.exe" -ArgumentList '--prueba-vst', "--prueba=$PWD\prueba", "$PWD\prueba\prueba.pulso" -PassThru
-          $ya = 0; for ($i = 0; $i -lt 3600 -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100
-            if ($i -eq 1) { Foto 'FOTI' }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 7) { $ya = 8; Remove-Item prueba\foto.pide; [M]::SetCursorPos(200, 147); [M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 60; [M]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 400; foreach ($k in '^q','%q','%q','^l','^a','{UP}','^{UP}','%y','{F1}') { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 350 }; Foto 'FOTR' }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 6) { $ya = 7; Remove-Item prueba\foto.pide; Foto 'FOTS' }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 5) { $ya = 6; Remove-Item prueba\foto.pide; $h = [M]::FindWindow('PulsoPlugin', [NullString]::Value); [M]::SetWindowPos($h, [IntPtr]::Zero, 330, 200, 0, 0, 5) | Out-Null; Start-Sleep 1; $r = New-Object M+R; [M]::GetWindowRect($h, [ref]$r) | Out-Null; Write-Host "busca orden $($r.l) $($r.t) $($r.r) $($r.b)"; [M]::SetCursorPos(200, 420); [M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 60; [M]::mouse_event(4,0,0,0,0); Start-Sleep 2; Foto 'FOTV'; [M]::SetCursorPos($r.r - 160, $r.t + 14); [M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 60; [M]::mouse_event(4,0,0,0,0); Start-Sleep 2; Foto 'FOTW' }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 4) { $ya = 5; Remove-Item prueba\foto.pide; $h = [M]::FindWindow([NullString]::Value, 'Elige tu carpeta de samples'); Write-Host "busca dialogo $h"; [System.Windows.Forms.SendKeys]::SendWait('C:\Otra carpeta'); Start-Sleep 1; Foto 'FOTT'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; if ([M]::FindWindow([NullString]::Value, 'Elige tu carpeta de samples') -ne [IntPtr]::Zero) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 3) { $ya = 4; Remove-Item prueba\foto.pide; Start-Sleep 1; [M]::SetCursorPos(560, 560); [M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 60; [M]::mouse_event(4,0,0,0,0); Start-Sleep 1; for ($q = 0; $q -lt 5; $q++) { [M]::keybd_event(0x51,0x10,0,0); Start-Sleep -Milliseconds 250; [M]::keybd_event(0x51,0x10,2,0); Start-Sleep -Milliseconds 500 } }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 2) { $ya = 3; Remove-Item prueba\foto.pide; $h = [M]::FindWindow('PulsoPlugin', [NullString]::Value); [M]::SetWindowPos($h, [IntPtr]::Zero, 40, 0, 0, 0, 5) | Out-Null; Start-Sleep 1; $r = New-Object M+R; [M]::GetWindowRect($h, [ref]$r) | Out-Null; Write-Host "busca ventana $($r.l) $($r.t) $($r.r) $($r.b)"
-              for ($q = 0; $q -lt 5; $q++) { [M]::SetCursorPos($r.l + 300 + $q * 40, $r.b - 32 - 4 - 22); Start-Sleep -Milliseconds 60; [M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 350; [M]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 150 }
-              Start-Sleep 4; for ($q = 0; $q -lt 6; $q++) { [M]::keybd_event(0x51,0x10,0,0); Start-Sleep -Milliseconds 150; [M]::keybd_event(0x51,0x10,2,0); Start-Sleep -Milliseconds 250 } }
-            if ((Test-Path prueba\foto.pide) -and $ya -eq 1) { Remove-Item prueba\foto.pide; Start-Sleep 1; [M]::SetCursorPos(400,16); [M]::mouse_event(2,0,0,0,0); [M]::mouse_event(4,0,0,0,0); Start-Sleep 1; [M]::keybd_event(0x51,0x10,0,0); Start-Sleep -Milliseconds 600; [M]::keybd_event(0x51,0x10,2,0); $ya = 2 }
-            if ((Test-Path prueba\foto.pide) -and -not $ya) { $ya = 1; Remove-Item prueba\foto.pide; Start-Sleep 1; [M]::SetCursorPos(343, 375); Start-Sleep -Milliseconds 300; [M]::mouse_event(2,0,0,0,0); for ($q = 0; $q -lt 12; $q++) { [M]::SetCursorPos(343 + $q * 2, 375); Start-Sleep -Milliseconds 40 }; [M]::mouse_event(4,0,0,0,0); Start-Sleep 1; [M]::SetCursorPos(366, 375); [M]::mouse_event(8,0,0,0,0); [M]::mouse_event(16,0,0,0,0); Start-Sleep 1; Foto 'FOTO'; [M]::keybd_event(0x1B,0,0,0); [M]::keybd_event(0x1B,0,2,0); Start-Sleep -Milliseconds 600; [M]::SetCursorPos(978,735); [M]::mouse_event(2,0,0,0,0); [M]::mouse_event(4,0,0,0,0); Start-Sleep 2; Foto 'FOTU' } }
-          if (-not $p.HasExited) { $p.Kill(); Write-Host 'NO TERMINO' }
-          Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\Pulso\Render" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "busca render $($_.FullName) $($_.Length)" }
-          if (Test-Path prueba\vst.txt) { Get-Content prueba\vst.txt }
-          Get-Content "$env:LOCALAPPDATA\Pulso\plugins.txt"
+          $v = 0; $ult = Get-Date; $mx = 0; $t0 = Get-Date
+          while (-not $p.HasExited -and ((Get-Date) - $t0).TotalMinutes -lt 50) { Start-Sleep 3
+            $l = @(Get-Content prueba\prog.txt -ErrorAction SilentlyContinue); $g = Get-Process Pulso, msedgewebview2 -ErrorAction SilentlyContinue; $ws = [math]::Round(($g | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB); $mx = [math]::Max($mx, $ws)
+            if ($l.Count -gt $v) { $fr = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB); for (; $v -lt $l.Count; $v++) { Write-Host "LIM $([math]::Round(((Get-Date) - $t0).TotalSeconds))s ram=$ws libre=$fr $($l[$v])" }; $ult = Get-Date }
+            if (((Get-Date) - $ult).TotalMinutes -gt 6) { Write-Host "LIM SIN RESPUESTA 6 min; ram=$ws procesos=$(@($g).Count) responde=$($p.Responding)"; break } }
+          Write-Host "LIM termino=$($p.HasExited) codigo=$($p.ExitCode) ram maxima=$mx"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2; StartTime=$t0} -ErrorAction SilentlyContinue | Select-Object -First 6 | ForEach-Object { Write-Host "LIM evento $($_.ProviderName) $(($_.Message -replace '\s+',' ').Substring(0, [math]::Min(300, $_.Message.Length - 1)))" }
+          Get-ChildItem "$env:LOCALAPPDATA\Pulso" -Recurse -Filter *.dmp -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "LIM volcado $($_.FullName) $($_.Length)" }
+          exit 0
