@@ -67,7 +67,7 @@ static int cabK = 0; // cuánto del golpe ya salió, cuando el bloque es más co
 static void medir(float *b, int n) { static double m = 0; LONGLONG a = ahora(); pu_audio(pu, b, n);
   if (cable == 3) { for (int i = 0; i < n && cabK < 512; i++, cabK++) { b[i * 2] += golpe[cabK]; b[i * 2 + 1] += golpe[cabK]; } if (cabK >= 512) cable = 4; }
   if (monit || tono || cable == 2) { cabK = n; sumar(b, n); }
-  double u = (ahora() - a) * porTic() * SRm / n; m += (u - m) * .05; I[I_CARGA] = (uint32_t)(m * 1000); }
+  double u = (ahora() - a) * porTic() * SRm / n; m += (u - m) * .05; I[I_CARGA] = (uint32_t)(m * 1000); pu_tope(m); }
 
 // una salida abierta, hasta que algo cambie. Devuelve falso si no se pudo abrir
 static bool sonar(IMMDeviceEnumerator *e) {
@@ -185,7 +185,7 @@ void audio_aviso(WPARAM k) {
   else { std::vector<wstring> r; { std::lock_guard<std::mutex> l(mr); r.swap(resp); } for (auto &s : r) pag(s); }
 }
 
-void audio_abrir(uint8_t *mem, int sr) { SRm = sr; pu = pu_nuevo(mem, (float)sr, 256); I = (A32 *)mem; ev = CreateEventW(nullptr, FALSE, FALSE, nullptr); evE = CreateEventW(nullptr, FALSE, FALSE, nullptr); h1 = CreateThread(nullptr, 1 << 20, hiloAudio, nullptr, 0, nullptr); h2 = CreateThread(nullptr, 0, hiloOrdenes, nullptr, 0, nullptr); }
+void audio_abrir(uint8_t *mem, int sr) { SRm = sr; pu = pu_nuevo(mem, (float)sr, 1024); I = (A32 *)mem; ev = CreateEventW(nullptr, FALSE, FALSE, nullptr); evE = CreateEventW(nullptr, FALSE, FALSE, nullptr); h1 = CreateThread(nullptr, 1 << 20, hiloAudio, nullptr, 0, nullptr); h2 = CreateThread(nullptr, 0, hiloOrdenes, nullptr, 0, nullptr); }
 void audio_pagina() { if (!pu) return; { std::lock_guard<std::mutex> l(mc); entId = L"-"; entMon = 0; cambioE = true; } graba = 0; SetEvent(evE); pu_reinicio(pu); }
 void audio_cerrar() { if (!pu) return; fin = true; SetEvent(ev); SetEvent(evE); HANDLE h[3] = {h1, h2, h3}; WaitForMultipleObjects(h3 ? 3 : 2, h, TRUE, 3000); }
 std::string audio_informe() { if (!pu) return "sin motor nativo"; if (gra.empty()) { gra.resize(SRm * 2 * 4); pu_grabar(pu, gra.data(), gra.size(), &ngra); return ""; } double s = 0, m = 0; for (size_t i = 0; i < ngra; i++) { s += gra[i] * gra[i]; m = std::fmax(m, std::fabs(gra[i])); }

@@ -32,7 +32,7 @@ static void soltar(Puente *p) { // libera lo que el audio ya no usa
 static bool envio(Puente *p, const char *q, const float *a, uint32_t n) { // manda un resultado y espera a que haya lugar
   for (int i = 0; i < 5000; i++) { uint32_t w = p->I[I_MW].load(std::memory_order_relaxed), rd = p->I[I_MR].load(std::memory_order_acquire); Sal s{p->m + CAB + ORD, w + 4, rd + MED}; s.lista(2); s.u8(5); s.u32_(1); s.b(q, 1); s.floats(a, n); while (!s.mal && (s.w & 3)) s.u8(0); if (!s.mal) { uint32_t f = s.w; s.w = w; s.u32_(f - w - 4); p->I[I_MW].store(f, std::memory_order_release); return true; } std::this_thread::sleep_for(std::chrono::milliseconds(2)); } return false; }
 static void fuera(Puente *p, const Val &x) {
-  const std::string &k = x.a[0].s; if (k == "fuera") { p->h.limpiar(); p->nc = 0; if (x.a[1].i()) { p->t0 = p->t; p->t = 0; } else p->t = p->t0; }
+  const std::string &k = x.a[0].s; if (k == "fuera") { p->h.limpiar(); p->nc = 0; if (x.a[1].i()) { p->t0 = p->t; p->t = 0; vTope(VN); } else p->t = p->t0; }
   else if (k == "lmq") envio(p, "l", lmP(), 13);
   else for (int n = x.a[1].i(), i = 0; i < n && p->viva;) { static float a[64 * B * 2]; int c = n - i < 64 ? n - i : 64; for (int q = 0; q < c; q++) { p->h.correr(p->t); p->t += B / (double)p->sr; float *l = outL(), *r = outR(), *o = a + q * B * 2; for (int j = 0; j < B; j++) { o[j * 2] = l[j]; o[j * 2 + 1] = r[j]; } } i += c; p->viva = envio(p, "a", a, c * B * 2); }
 }
@@ -72,3 +72,5 @@ void pu_audio(Puente *p, float *lr, int n) {
 }
 double pu_hora(Puente *p) { return p->t - p->nc / (double)p->sr; }
 void pu_vst(const VGan &g) { vst_ = g; }
+// con más de 256 notas a la vez, si el equipo no alcanza se sueltan las más viejas en vez de cortar el sonido
+void pu_tope(double c) { static int tp = VN; if (c > .93) { int v = vivas(); tp = (v < tp ? v : tp) - 4; if (tp < 256) tp = 256; } else if (c < .8 && tp < VN) tp += 2; vTope(tp); }

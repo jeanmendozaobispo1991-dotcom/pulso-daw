@@ -3,7 +3,12 @@
 typedef unsigned int u32;
 #define EX extern "C" __attribute__((visibility("default")))
 #define IN static inline __attribute__((always_inline))
-const int B = 128, VN = 256, CN = 64, MASTER = 63, FN = 12, EN = 4096, TN = 2048, MIP = 11;
+#if defined PULSO_VST || defined PULSO_GRANDE
+const int VN = 1024, CN = 1025, FN = 64, EN = 65536, SLN = 8192, RPN = 32768; // en la PC: mil canales más el máster
+#else
+const int VN = 256, CN = 64, FN = 12, EN = 4096, SLN = 768, RPN = 4096;
+#endif
+const int B = 128, MASTER = 63, TN = 2048, MIP = 11; // el máster siempre es el 63; en la PC los canales siguen del 64 en adelante
 const float PI = 3.14159265f;
 // pasar a entero: fuera de rango da 0 en todos los procesadores, como en WebAssembly
 #ifdef __wasm__
@@ -45,11 +50,11 @@ struct Ch {
   float L[B], R[B]; int used; float idle, peak, last, pl, pr; int mono;
   double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; int scn; float sc[16]; // último disparo, para el ducking
 };
-static Ch C[CN]; static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
+static Ch C[CN]; static int nM = 64; /* hasta qué canal se usa, contando el máster */ EX int canales() { return nM; } static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
 enum { W1, W2, U1, U2, O1, O2, MIX, DET, WID, NOI, FT, CUT, RES, ENV, DRV, A_, D_, S_, R_, LT, LR, LA, MONO, GL };
 
 struct Slot { short *d; int n, ch; float sr; };
-static Slot SL[768];
+static Slot SL[SLN];
 
 enum { SYN = 1, SMP, CLP, CLK, PRI, PNO, MAR };
 struct V {
@@ -103,9 +108,9 @@ EX void init(float sr) {
 }
 // ---------- ruteo ----------
 // Cada canal guarda a quién envía y cuánto. Se procesan en orden: primero quien envía, después quien recibe.
-static float sT[CN][CN], sG[CN][CN]; static unsigned char sd[CN][CN], ord_[CN]; static int ns[CN], nO = 0;
-EX void rtClear() { nO = 0; for (int c = 0; c < CN; c++) for (int k = 0; k < ns[c]; k++) sT[c][sd[c][k]] = 0; }
-EX void rtOrd(int c) { if (nO < MASTER) ord_[nO++] = c; }
+static float sT[CN][CN], sG[CN][CN]; static unsigned short sd[CN][CN], ord_[CN]; static int ns[CN], nO = 0;
+EX void rtClear() { nO = 0; for (int c = 0; c < nM; c++) for (int k = 0; k < ns[c]; k++) sT[c][sd[c][k]] = 0; }
+EX void rtOrd(int c) { if (c >= 0 && c < CN && nO < CN) { ord_[nO++] = c; if (c >= nM) nM = c + 1; } }
 EX void rtSet(int c, int d, float g) { int k = 0; while (k < ns[c] && sd[c][k] != d) k++; if (k == ns[c]) { sd[c][ns[c]++] = d; sG[c][d] = 0; } sT[c][d] = g; if (C[c].idle >= 2.5f) sG[c][d] = g; }
 // posición musical: en el instante t suena el paso s; se aplica cuando llega ese instante
 struct Bt { double t, s, sp; }; static Bt bt, btN; static int btOn = 0, btW = 0;
@@ -114,8 +119,8 @@ static float dkPh = -1, dkG = 1; EX float duckP() { return dkPh; } EX float duck
 // ---------- automatización ----------
 // Tramos cortos con valor inicial y final. k: 0 volumen, 1 paneo, 2 sinte P[a], 3 efecto a, control b
 struct Rp { double t; float d; int c, k, a, b; float v0, v1; };
-static Rp rp[4096]; static int rn = 0;
-EX void ramp(double t, float d, int c, int k, int a, int b, float v0, float v1) { if (rn < 4096) rp[rn++] = {t, d, c, k, a, b, v0, v1}; }
+static Rp rp[RPN]; static int rn = 0;
+EX void ramp(double t, float d, int c, int k, int a, int b, float v0, float v1) { if (rn < RPN) rp[rn++] = {t, d, c, k, a, b, v0, v1}; }
 EX float *gp(int c) { return &C[c].gT; }
 EX float *fxp(int c, int i) { Fx &f = C[c].fx[i]; return f.type >= 8 /* PEQ */ ? f.m : f.p; }
 EX void gaSet(int c, float v) { C[c].gaT = v; }
@@ -132,8 +137,8 @@ static void ramps() {
 EX void setSps(float s) { SPS = s; }
 EX float *chp(int c) { return C[c].P; }
 EX float *chq(int c) { return C[c].Q; }
-EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if (snap) { C[c].g = g; C[c].pan = p; } if (c < MASTER && c >= nC) nC = c + 1; }
-EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) { if (vs[i].k == 8) vs[i].bye = 1; else vs[i].k = 0; } for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < CN; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
+EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if (snap) { C[c].g = g; C[c].pan = p; } if (c != MASTER && c >= nC) nC = c + 1; if (c >= nM) nM = c + 1; }
+EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) { if (vs[i].k == 8) vs[i].bye = 1; else vs[i].k = 0; } for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < nM; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
 static int visFx = -1; EX void setScope(int c, int f) { scopeCh = c; visFx = f; }
 EX float *scopeP() { return scope; }
 EX float peakL(int c) { float p = C[c].pl; C[c].pl = 0; return p; }
@@ -454,7 +459,8 @@ static void fx(Fx &f, float *L, float *R) {
 #else
 #define SUELTA(v)
 #endif
-static V *take() { V *b = vs; float bs = 1e30f; for (V &v : vs) { if (!v.k) return &v; float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } SUELTA(*b); return b; }
+static int vtope = VN; EX void vTope(int n) { vtope = n; } static int vivas() { int n = 0; for (V &v : vs) n += v.k != 0; return n; }
+static V *take() { V *b = vs; float bs = 1e30f; const bool ll = vtope < nv && vivas() >= vtope; for (V &v : vs) { if (!v.k) { if (ll) continue; return &v; } float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } SUELTA(*b); return b; }
 static float mv_[10]; // 0 a 5: lo que mueve la modulación; 6 a 9: nivel de cada oscilador
 struct Med { float a[16], p[4]; bool on; void ini(bool q) { on = q; p[0] = p[1] = p[2] = p[3] = 0; } void de(const float *L, int m) { if (on) for (int i = 0; i < m; i++) a[i] = L[i]; } void al(const float *L, int m, int k, float g) { if (on) { float x = 0; for (int i = 0; i < m; i++) x = mx(x, ab(L[i] - a[i])); p[k] = mx(p[k], x * g); } } void fin(float e) { if (on) for (int k = 0; k < 4; k++) mv_[6 + k] = mx(mv_[6 + k], p[k] * e * 1.818f); } };
 // ---------- Prisma: 4 osciladores, 2 filtros, 2 envolventes, 2 LFO y 4 rutas de modulación ----------
@@ -900,11 +906,12 @@ EX void process(double t0) {
   for (int i = 0; i < nC; i++) { Ch &c = C[i]; c.used = 0; }
   // arranca lo que toca en este bloque, en orden
   for (int i = 0; i < evn; i++) { if (!ev[i].on) continue; if (ev[i].t < end) start(ev[i]); else ev[k++] = ev[i]; } evn = k;
-  for (int i = 0; i < nC; i++) { Ch &c = C[i]; bool a = c.idle < 2.5f;
+  static bool act[CN]; for (int i = 0; i < nC; i++) act[i] = false; for (V &v : vs) if (v.k && v.k != CLK) act[v.ch] = true; // una pasada por las voces, no una por canal
+  for (int i = 0; i < nC; i++) { if (i == MASTER) continue; Ch &c = C[i]; bool a = c.idle < 2.5f || act[i];
 #ifdef PULSO_VST
     a |= vk_[i] && vi_[i];
 #endif
-    for (V &v : vs) a |= v.k && v.k != CLK && v.ch == i; c.used = a ? 2 : 0; if (a) for (int j = 0; j < B; j++) c.L[j] = c.R[j] = 0; }
+    c.used = a ? 2 : 0; if (a) for (int j = 0; j < B; j++) c.L[j] = c.R[j] = 0; }
   Ch &M = C[MASTER]; for (int j = 0; j < B; j++) M.L[j] = M.R[j] = kl[j] = 0;
   if (sdn) slides(t0); else if (sdu) for (V &v : vs) v.nd = v.ki = 0; sdu = sdn;
   for (V &v : vs) if (v.k) {

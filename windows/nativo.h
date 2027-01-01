@@ -33,13 +33,13 @@ struct Huesped {
   struct Am { int c, k, a, b; }; struct Fxm { int t = 0; float *p = nullptr; };
   std::vector<Am> am; std::map<int, short *> sl; std::map<int, float *> wt; std::vector<Fxm> fx[CN];
   std::vector<void *> basura; // lo grande se libera fuera del hilo de audio
-  bool sp = false, sp3 = false, lm = false; int spn = 1, vf = -1, sn = 512; uint32_t sw = 0; double nb = 0; float ln = 0; static constexpr int NC = MASTER + 1;
+  bool sp = false, sp3 = false, lm = false; int spn = 1, vf = -1, sn = 512; uint32_t sw = 0; double nb = 0; float ln = 0;
   Huesped(float sr, int voces) { init(sr); voz(voces); }
   // como recién abierto, sin volver a calcular tablas
   void limpiar() {
     hush(); rtClear(); raw(0); setScope(-1, -1); spSet(-1, -1, 0, 3, 31, 1); sp = lm = false; vf = -1; sn = 1; am.clear();
-    for (int c = 0; c < CN; c++) { efectos(c, Val{3}); chreset(c); gaSet(c, 1); vsti(c, -1); vstk(c, 0); if (dl_[c].b) { basura.push_back(dl_[c].b); dl_[c] = {nullptr, 0, 0}; } chset(c, c == MASTER ? 1.f : 0.f, 0, 1); }
-    while (!sl.empty()) quitar(sl.begin()->first);
+    for (int c = 0; c < nM; c++) { efectos(c, Val{3}); chreset(c); gaSet(c, 1); vsti(c, -1); vstk(c, 0); if (dl_[c].b) { basura.push_back(dl_[c].b); dl_[c] = {nullptr, 0, 0}; } chset(c, c == MASTER ? 1.f : 0.f, 0, 1); }
+    nM = 64; nC = MASTER; while (!sl.empty()) quitar(sl.begin()->first);
   }
   void correr(double t) { process(t); nb++; }
   void quitar(int i) { auto q = sl.find(i); if (q == sl.end()) return; slot(i, nullptr, 0, 1, 1); basura.push_back(q->second); sl.erase(q); }
@@ -83,7 +83,7 @@ struct Huesped {
 
   // lo que ve la pantalla: niveles, onda y espectro, en el mismo formato que en la app
   template <class S> void medidas(S &o) {
-    o.lista(9); float p[NC * 3]; for (int i = 0; i < NC; i++) { p[i] = peak(i); p[NC + i] = peakL(i); p[NC * 2 + i] = peakR(i); } o.floats(p, NC * 3);
+    o.lista(9); const int NC = nM; static float p[CN * 3]; for (int i = 0; i < NC; i++) { p[i] = peak(i); p[NC + i] = peakL(i); p[NC * 2 + i] = peakR(i); } o.floats(p, NC * 3);
     int N = sn < 1 ? 1 : sn > 4096 ? 4096 : sn; static float w[4096]; float *r = scopeP(); uint32_t b = (uint32_t)(int64_t)(nb * B) + 4096 - N; for (int i = 0; i < N; i++) w[i] = r[(b + i) & 4095]; o.floats(w, N);
     o.num(voices()); o.lista(2); o.num(tunIn()); o.num(tunOut()); o.lista(2); o.num(duckP()); o.num(duckG());
     if (vf == -1) o.nada(); else { o.lista(3); o.num(histW()); o.floats(histP(), 96); o.floats(bandP(), 6); }
