@@ -67,7 +67,7 @@ static int cabK = 0; // cuánto del golpe ya salió, cuando el bloque es más co
 static void medir(float *b, int n) { static double m = 0; LONGLONG a = ahora(); pu_audio(pu, b, n);
   if (cable == 3) { for (int i = 0; i < n && cabK < 512; i++, cabK++) { b[i * 2] += golpe[cabK]; b[i * 2 + 1] += golpe[cabK]; } if (cabK >= 512) cable = 4; }
   if (monit || tono || cable == 2) { cabK = n; sumar(b, n); }
-  double u = (ahora() - a) * porTic() * SRm / n; m += (u - m) * .05; I[I_CARGA] = (uint32_t)(m * 1000); pu_tope(m); }
+  double u = (ahora() - a) * porTic() * SRm / n; m += (u - m) * .05; I[I_CARGA] = (uint32_t)(m * 1000); pu_tope(m, u); }
 
 // una salida abierta, hasta que algo cambie. Devuelve falso si no se pudo abrir
 static bool sonar(IMMDeviceEnumerator *e) {
@@ -94,8 +94,8 @@ static bool sonar(IMMDeviceEnumerator *e) {
   if (FAILED(llenar(M)) || FAILED(c->Start())) return false; I[I_ESTADO] = 1; avisar(1); LONGLONG u = ahora();
   while (!fin && !cambio && I[I_QUIERE] && I[I_MODO] == modo) {
     if (WaitForSingleObject(ev, 1000) != WAIT_OBJECT_0) { if (X && tot < SRm) exNo = true; break; } if (cambio) break;
-    if (X) { LONGLONG a = ahora(); if (!pri && (a - u) * porTic() > 1.8 * N / SRm) I[I_CORTES]++; u = a; pri = false; if (FAILED(llenar(N))) break; }
-    else { UINT32 q = 0; if (FAILED(c->GetCurrentPadding(&q))) break; if (!q && !pri) I[I_CORTES]++; pri = false; if (M > q && FAILED(llenar(M - q))) break; }
+    if (X) { LONGLONG a = ahora(); bool t = !pri && (a - u) * porTic() > 1.8 * N / SRm; u = a; if (FAILED(llenar(N))) break; if (t || (!pri && (ahora() - a) * porTic() * SRm > N)) I[I_CORTES]++; pri = false; }
+    else { UINT32 q = 0; if (FAILED(c->GetCurrentPadding(&q))) break; const LONGLONG a = ahora(); if (M > q && FAILED(llenar(M - q))) break; /* hubo corte si ya no quedaba nada, o si calcular tardó más que lo que quedaba por sonar */ if (!pri && (!q || (ahora() - a) * porTic() * SRm > q)) I[I_CORTES]++; pri = false; }
     reloj();
   }
   c->Stop(); hayDesf = false; return true;

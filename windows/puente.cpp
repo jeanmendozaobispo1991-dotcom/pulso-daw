@@ -72,5 +72,5 @@ void pu_audio(Puente *p, float *lr, int n) {
 }
 double pu_hora(Puente *p) { return p->t - p->nc / (double)p->sr; }
 void pu_vst(const VGan &g) { vst_ = g; }
-// con más de 256 notas a la vez, si el equipo no alcanza se sueltan las más viejas en vez de cortar el sonido
-void pu_tope(double c) { static int tp = VN; if (c > .93) { int v = vivas(); tp = (v < tp ? v : tp) - 4; if (tp < 256) tp = 256; } else if (c < .8 && tp < VN) tp += 2; vTope(tp); }
+// si el equipo no alcanza, se sueltan las notas más viejas (primero las que ya se estaban apagando) en vez de cortar el sonido
+void pu_tope(double c, double u) { static int tp = VN; if (c > .86 || u > 1.3) { int v = vivas(); tp = (v < tp ? v : tp) - (c > 1 ? 12 : 3); if (tp < 96) tp = 96; if (c > .95 && v > tp) sueltaV(c > 1.1 ? 4 : 1); } else if (c < .74 && tp < VN) tp += tp < 256 ? 1 : 3; vTope(tp); }

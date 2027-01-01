@@ -459,8 +459,12 @@ static void fx(Fx &f, float *L, float *R) {
 #else
 #define SUELTA(v)
 #endif
-static int vtope = VN; EX void vTope(int n) { vtope = n; } static int vivas() { int n = 0; for (V &v : vs) n += v.k != 0; return n; }
-static V *take() { V *b = vs; float bs = 1e30f; const bool ll = vtope < nv && vivas() >= vtope; for (V &v : vs) { if (!v.k) { if (ll) continue; return &v; } float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } SUELTA(*b); return b; }
+static int vtope = VN; EX void vTope(int n) { vtope = n; }
+// los plugins, el metrónomo y los audios largos no cuentan: soltarlos no ayuda o se notaría
+IN bool sol(const V &v) { return v.k && v.k != VSN && v.k != CLP && v.k != CLK; }
+static int vivas() { int n = 0; for (V &v : vs) n += sol(v) && !v.bye; return n; }
+EX void sueltaV(int n) { while (n-- > 0) { V *b = 0; float bs = 1e30f; for (V &v : vs) if (sol(v) && !v.bye) { float s = v.age + (v.rel ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } if (!b) return; b->bye = 1; b->tv = .012f; } }
+static V *take() { V *b = vs; float bs = 1e30f; if (vtope < nv && vivas() >= vtope) sueltaV(1); for (V &v : vs) { if (!v.k) return &v; float s = v.age + (v.rel || v.bye ? -1e9f : 0); if (s < bs) { bs = s; b = &v; } } SUELTA(*b); return b; }
 static float mv_[10]; // 0 a 5: lo que mueve la modulación; 6 a 9: nivel de cada oscilador
 struct Med { float a[16], p[4]; bool on; void ini(bool q) { on = q; p[0] = p[1] = p[2] = p[3] = 0; } void de(const float *L, int m) { if (on) for (int i = 0; i < m; i++) a[i] = L[i]; } void al(const float *L, int m, int k, float g) { if (on) { float x = 0; for (int i = 0; i < m; i++) x = mx(x, ab(L[i] - a[i])); p[k] = mx(p[k], x * g); } } void fin(float e) { if (on) for (int k = 0; k < 4; k++) mv_[6 + k] = mx(mv_[6 + k], p[k] * e * 1.818f); } };
 // ---------- Prisma: 4 osciladores, 2 filtros, 2 envolventes, 2 LFO y 4 rutas de modulación ----------
