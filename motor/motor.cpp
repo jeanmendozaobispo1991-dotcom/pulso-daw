@@ -8,6 +8,12 @@ const int VN = 1024, CN = 1025, FN = 64, EN = 65536, SLN = 8192, RPN = 32768; //
 #else
 const int VN = 256, CN = 64, FN = 12, EN = 4096, SLN = 768, RPN = 4096;
 #endif
+// En la PC los canales se reparten entre varios núcleos: lo que un canal usa de borrador es propio de cada hilo
+#ifdef PULSO_VST
+#define HL thread_local
+#else
+#define HL
+#endif
 const int B = 128, MASTER = 63, TN = 2048, MIP = 11; // el máster siempre es el 63; en la PC los canales siguen del 64 en adelante
 const float PI = 3.14159265f;
 // pasar a entero: fuera de rango da 0 en todos los procesadores, como en WebAssembly
@@ -41,14 +47,14 @@ IN float th(float x) { x = cl(x, -3, 3); float q = x * x; return x * (27 + q) / 
 static float sinT[TN + 1], wt[3][MIP][TN + 1];           // 0 sierra, 1 cuadrada, 2 triángulo
 IN float sn(float t) { t -= __builtin_floorf(t); float p = t * TN; int i = (int)p; return sinT[i] + (sinT[i + 1] - sinT[i]) * (p - i); }
 static float os[4][16];
-static u32 rs = 22222;
+static HL u32 rs = 22222;
 IN float rnd() { rs = rs * 1664525u + 1013904223u; return (int)rs * 4.6566e-10f; }
 
 struct Fx { int type, on; float p[4], q[4]; float *m; u32 w; float s[16]; float t1; };
 struct Ch {
   float P[24], Q[200]; float gT, g, pT, pan, gaT, ga; int nfx; Fx fx[FN];
   float L[B], R[B]; int used; float idle, peak, last, pl, pr; int mono;
-  double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; int scn; float sc[16]; // último disparo, para el ducking
+  double trg, trg0; int mvd; float oL, oR, jL, jR; int det; float dl1, dl2, de1, de2; int scn; float sc[16]; u32 rs; float cost; // último disparo, para el ducking
 };
 static Ch C[CN]; static int nM = 64; /* hasta qué canal se usa, contando el máster */ EX int canales() { return nM; } static int nC = 0, scopeCh = -1; static float scope[4096]; static int scopeW = 0;
 enum { W1, W2, U1, U2, O1, O2, MIX, DET, WID, NOI, FT, CUT, RES, ENV, DRV, A_, D_, S_, R_, LT, LR, LA, MONO, GL };
@@ -103,7 +109,7 @@ EX void init(float sr) {
   // filtro para trabajar a 4 veces la frecuencia: sinc con ventana de Blackman, cada fase suma 1
   for (int j = 0; j < 49; j++) { float t = (j - 24) / 4.f, x = j == 24 ? 1 : sn((j - 24) / 8.f) / (PI * t), y = (j + .5f) / 49; os[j & 3][j >> 2] = x * (.42f - .5f * sn(y + .25f) + .08f * sn(2 * y + .25f)); }
   for (int p = 0; p < 4; p++) { float a = 0; for (float v : os[p]) a += v; for (float &v : os[p]) v /= a; }
-  for (int i = 0; i < CN; i++) { C[i].idle = 99; C[i].last = -1; C[i].trg = C[i].trg0 = -1e9; C[i].ga = C[i].gaT = 1; }
+  for (int i = 0; i < CN; i++) { C[i].idle = 99; C[i].last = -1; C[i].trg = C[i].trg0 = -1e9; C[i].ga = C[i].gaT = 1; C[i].rs = 22222u + i * 2654435761u; }
   C[MASTER].gT = C[MASTER].g = 1;
 }
 // ---------- ruteo ----------
@@ -138,7 +144,7 @@ EX void setSps(float s) { SPS = s; }
 EX float *chp(int c) { return C[c].P; }
 EX float *chq(int c) { return C[c].Q; }
 EX void chset(int c, float g, float p, int snap) { C[c].gT = g; C[c].pT = p; if (snap) { C[c].g = g; C[c].pan = p; } if (c != MASTER && c >= nC) nC = c + 1; if (c >= nM) nM = c + 1; }
-EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) { if (vs[i].k == 8) vs[i].bye = 1; else vs[i].k = 0; } for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; ns[c] = 0; for (int i = 0; i < nM; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
+EX void chreset(int c) { for (int i = 0; i < nv; i++) if (vs[i].k && vs[i].ch == c) { if (vs[i].k == 8) vs[i].bye = 1; else vs[i].k = 0; } for (int i = 0; i < evn; i++) if (ev[i].ch == c) ev[i].on = 0; C[c].nfx = 0; C[c].idle = 99; C[c].last = -1; C[c].trg = C[c].trg0 = -1e9; C[c].det = 0; C[c].rs = 22222u + c * 2654435761u; ns[c] = 0; for (int i = 0; i < nM; i++) sT[c][i] = sG[c][i] = sT[i][c] = sG[i][c] = 0; }
 static int visFx = -1; EX void setScope(int c, int f) { scopeCh = c; visFx = f; }
 EX float *scopeP() { return scope; }
 EX float peakL(int c) { float p = C[c].pl; C[c].pl = 0; return p; }
@@ -149,7 +155,7 @@ EX void slot(int i, short *d, int n, int ch, float sr) { for (int k = 0; k < nv;
 
 // ---------- efectos ----------
 enum { REV = 1, DLY, NIV, FIL, CMP, DST, CHO, PEQ, GEQ, TUNE, DUCK, LIM, CPX, OTT, CLIP, SPEC };
-const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static int vis = 0;
+const int TI = 8192, TX = 160; static float tIn = 0, tOut = 0; static HL int vis = 0;
 const int DL = 131072, RVN = 8192, LZ = 1024, LW = 64;
 EX int fxsize(int t) { return t == REV ? (RVN * 8 + 2048 * 4) * 4 : t == DLY ? DL * 2 * 4 : t == CHO ? 8192 * 2 * 4 : t == CMP ? 512 * 2 * 4 : t == TUNE ? (TX + TI * 3 + 4096) * 4 : t == DUCK || t == 17 ? 96 * 4 : t == LIM || t == CPX ? (96 + LZ + 16) * 4 : t == OTT ? (96 + 96) * 4 : t == CLIP ? (96 + 192) * 4 : t >= PEQ ? 96 * 4 + 36 * 4 * 8 : 0; }
 EX void setN(int c, int n) { C[c].nfx = n; }
@@ -208,7 +214,7 @@ static int okn(int n, int mask) { return mask >> (((n % 12) + 12) % 12) & 1; }
 static float near(float m, int mask) { int c = (int)__builtin_floorf(m + .5f); for (int d = 0; d < 7; d++) { int a = c + d, b = c - d; bool x = okn(a, mask), y = okn(b, mask); if (x && y) return ab(a - m) <= ab(b - m) ? a : b; if (x) return a; if (y) return b; } return c; }
 static float deg(float n, int d, int mask) { int c = (int)n, s = d > 0 ? 1 : -1; for (int k = 0; k != d;) { c += s; if (okn(c, mask)) k += s; } return c; }
 static void detect(Tn &t, const float *dec, const float *X) {
-  static float a[1200], d[420]; const float R2 = SR * .5f; const int W = R2 * .028f, mxl = R2 / 70, mnl = R2 / 950, n = W + mxl + 2; u32 e = U32(t.w * .5);
+  static HL float a[1200], d[420]; const float R2 = SR * .5f; const int W = R2 * .028f, mxl = R2 / 70, mnl = R2 / 950, n = W + mxl + 2; u32 e = U32(t.w * .5);
   float en = 0; for (int i = 0; i < n; i++) { a[i] = dec[(e - n + i) & 4095]; en += a[i] * a[i]; }
   int best = 0; float ap = 1;
   if (en / n > 1e-7f) {
@@ -294,9 +300,9 @@ IN float peak2(const float *L, const float *R, int n) { float p = 0; for (int i 
 static float limit(float *L, float *R, float *Z, u32 w, float g0, float g1, float ce, float rel, int st) {
   float *a = Z, *b = Z + 256, *dv = Z + 512, *av = Z + 768, *s = Z + 870; int *di = (int *)(Z + 640), *q = (int *)(Z + 880); double &sum = *(double *)(Z + 884);
   if (q[2] != 1) { q[0] = q[1] = 0; q[2] = 1; for (int i = 0; i < LW; i++) av[i] = 1; sum = LW; s[0] = s[1] = 1; }
-  static float xl[B + 12], xr[B + 12]; for (int i = 0; i < 12; i++) { xl[i] = Z[840 + i]; xr[i] = Z[852 + i]; }
+  static HL float xl[B + 12], xr[B + 12]; for (int i = 0; i < 12; i++) { xl[i] = Z[840 + i]; xr[i] = Z[852 + i]; }
   float dg = (g1 - g0) / B; for (int i = 0; i < B; i++) { float g = g0 + dg * i; xl[12 + i] = L[i] * g; xr[12 + i] = R[i] * g; }
-  bool hot = peak2(xl, xr, B + 12) > ce * .5f; static float pk[B]; for (int i = 0; i < B; i++) pk[i] = mx(ab(xl[i + 6]), ab(xr[i + 6]));
+  bool hot = peak2(xl, xr, B + 12) > ce * .5f; static HL float pk[B]; for (int i = 0; i < B; i++) pk[i] = mx(ab(xl[i + 6]), ab(xr[i + 6]));
   if (hot) for (int p = 1; p < 4; p++) for (int i = 0; i < B; i++) { float u = 0, v = 0; for (int k = 0; k < 12; k++) { u += os[p][k] * xl[12 + i - k]; v += os[p][k] * xr[12 + i - k]; } pk[i] = mx(pk[i], mx(ab(u), ab(v))); }
   float kr = 1 - ex(-ISR / (rel * (st == 2 ? .25f : 1))), k2 = 1 - ex(-ISR / .03f), k3 = 1 - ex(-ISR / (rel * 5)), lo = 1, inv = 1.f / LW;
   for (int i = 0; i < B; i++, w++) {
@@ -325,7 +331,7 @@ static void fx(Fx &f, float *L, float *R) {
       // número de puntos (0: curva fija de espera y curva), destino (0 volumen, 1 filtro, 2 paneo), fase, resonancia y luego x, y, tensión de cada punto
       float *P = f.m, *Z = P + 60; int src = (int)P[6], n = (int)P[8], tg = (int)P[9]; float rest = tg == 2 ? .5f : 1;
       if (!s[7]) { s[7] = 1; s[0] = rest; for (int i = 0; i < 36; i++) Z[i] = 0; }
-      float dv = mx(1, P[4]), ln = cl(P[1], .02f, 1), k = 1 - ex(-ISR / .001f), g = s[0], ph = 9; bool sp = P[5] < 14; if (src >= 0 && P[7] > 0) C[src].det = 1;
+      float dv = mx(1, P[4]), ln = cl(P[1], .02f, 1), k = 1 - ex(-ISR / .001f), g = s[0], ph = 9; bool sp = P[5] < 14; if (src >= 0 && P[7] > 0) __atomic_store_n(&C[src].det, 1, __ATOMIC_RELAXED);
       auto pw = [](float u, float e) { return u <= 0 ? 0.f : ex2(lg2(u) * e); };
       float a1 = 0, a2 = 0, a3 = 0, kq = tg == 1 ? 1.42f * ex2(-4 * cl(P[11], 0, 1)) : 1.41421356f;
       auto co = [&](float w0) { float t = sn(w0) / sn(w0 + .25f); a1 = 1 / (1 + t * (t + kq)); a2 = t * a1; a3 = t * a2; };
@@ -361,7 +367,7 @@ static void fx(Fx &f, float *L, float *R) {
     }
     case CPX: { // umbral, ratio, rodilla, ataque, soltar, ganancia, techo, mezcla, canal que dispara (-1 él mismo, -2 nadie)
       float *P = f.m, *Z = P + 96, sl = 1 / mx(P[1], 1) - 1, kn = mx(P[2], .01f), ka = 1 - ex(-8 * ISR / mx(P[3], .0001f)), kr = 1 - ex(-8 * ISR / mx(P[4], .001f)), mk = db(P[5]), x = P[7], g = s[1], lo = 1; int src = (int)P[8]; if (!s[7]) { s[7] = 1; g = mk; }
-      if (src >= 0) C[src].scn = 1; float in = vis ? peak2(L, R, B) : 0;
+      if (src >= 0) __atomic_store_n(&C[src].scn, 1, __ATOMIC_RELAXED); float in = vis ? peak2(L, R, B) : 0;
       for (int o = 0; o < B; o += 8) {
         float v = src == -1 ? peak2(L + o, R + o, 8) : src >= 0 ? C[src].sc[o >> 3] : 0, t = 0; if (v > 1e-5f) { float d = lg2(v) * 6.0206f - P[0]; t = d <= -kn * .5f ? 0 : d >= kn * .5f ? sl * d : sl * (d + kn * .5f) * (d + kn * .5f) / (2 * kn); }
         s[0] += (t - s[0]) * (t < s[0] ? ka : kr); float r = db(s[0]), n = r * mk, h = (n - g) / 8; lo = mn(lo, r); for (int j = o; j < o + 8; j++) { g += h; float y = 1 - x + x * g; L[j] *= y; R[j] *= y; } g = n;
@@ -394,7 +400,7 @@ static void fx(Fx &f, float *L, float *R) {
     }
     case CLIP: { // umbral dB, entrada dB, suavidad, salida dB, mezcla. Trabaja a 4 veces la frecuencia. Atraso: 12 muestras
       float *P = f.m, *Z = P + 96, T = db(P[0]), g1 = db(P[1]) / T, g0 = s[7] ? s[0] : g1, a = 1 - cl(P[2], 0, 1) * .98f, q = 1 / (4 * mx(1 - a, 1e-4f)), o1 = T * db(P[3]), x1 = P[4], o0 = s[7] ? s[1] : o1, x0 = s[7] ? s[2] : x1; s[7] = 1; s[0] = g1; s[1] = o1; s[2] = x1; float in = vis ? peak2(L, R, B) * g1 : 0, ou = 0;
-      static float u[B + 12], y[4 * B + 48];
+      static HL float u[B + 12], y[4 * B + 48];
       for (int c = 0; c < 2; c++) { float *v = c ? R : L, *z = Z + c * 80; for (int i = 0; i < 12; i++) u[i] = z[i]; for (int i = 0; i < 48; i++) y[i] = z[12 + i];
         for (int i = 0; i < B; i++) u[12 + i] = v[i]; for (int i = 0; i < B; i++) { float g = (g0 + (g1 - g0) * i / B); float *h = y + 48 + i * 4; h[0] = clipf(u[6 + i] * g, a, q); for (int p = 1; p < 4; p++) { float t = 0; for (int k = 0; k < 12; k++) t += os[p][k] * u[12 + i - k]; h[p] = clipf(t * g, a, q); } }
         for (int i = 0; i < B; i++) { float t = y[48 + i * 4 - 24] * os[0][6]; for (int p = 1; p < 4; p++) { float k_ = 0; const float *h = y + 48 + i * 4 - p; for (int k = 0; k < 12; k++) k_ += os[p][k] * h[-4 * k]; t += k_; } t = cl(t * .25f, -1, 1); ou = mx(ou, ab(t)); float e = i / (float)B, x = x0 + (x1 - x0) * e; v[i] = u[i] * (1 - x) + t * x * (o0 + (o1 - o0) * e); }
@@ -829,7 +835,7 @@ EX void hush() { evn = rn = btOn = btW = sdn = 0; for (V &v : vs) if (v.k) { v.b
 // Mide hasta dos canales a la vez con un banco de filtros por octava. Solo trabaja con la pantalla abierta.
 // Las dos octavas altas van a frecuencia completa; cada octava siguiente, a la mitad: así todo el banco cuesta casi lo mismo que ellas.
 struct SpS { float z[12][6][4], d[11][6], ms[66], pk[66]; int ph[11]; };
-static SpS spS[4]; static int spCh[2] = {-1, -1}, spAt = -1, spDet = 0, spB = 3, spN = 31, spSeen = 0; static unsigned spW = 0;
+static SpS spS[4]; static int spCh[2] = {-1, -1}, spAt = -1, spDet = 0, spB = 3, spN = 31; static unsigned char spSeen[2]; static unsigned spW = 0;
 static float spR[4][8192], spK[135], spA[12];
 EX float *spC() { return spK; } EX float *spRing(int i) { return spR[i]; } EX float *spMs(int i) { return spS[i].ms; } EX float *spPk(int i) { return spS[i].pk; } EX unsigned spPos() { return spW; }
 EX void spPosFx(int i) { spAt = i; } // en qué lugar de la cadena mira el efecto Espectro (-1: la salida del canal)
@@ -892,11 +898,87 @@ static void lmRun(const float *L, const float *R) {
   for (int c = 0; c < 2; c++) __builtin_memmove(lm.h[c], lm.h[c] + B, sizeof(float) * 16);
 }
 static void spTap(int q, const float *L, const float *R) {
-  static const float Z[B] = {}; if (!L) L = R = Z; if (!q) lmRun(L, R); if (!spN) { spSeen |= 1 << q; return; } float *u = spR[q * 2] + (spW & 8191), *v = spR[q * 2 + 1] + (spW & 8191); spSeen |= 1 << q;
+  static const float Z[B] = {}; if (!L) L = R = Z; if (!q) lmRun(L, R); if (!spN) { spSeen[q] = 1; return; } float *u = spR[q * 2] + (spW & 8191), *v = spR[q * 2 + 1] + (spW & 8191); spSeen[q] = 1;
   for (int j = 0; j < B; j++) { u[j] = spDet == 0 ? (L[j] + R[j]) * .5f : spDet == 2 ? R[j] : L[j]; v[j] = R[j]; }
   spRun(spS[q * 2], u); if (spDet == 3) spRun(spS[q * 2 + 1], v);
 }
-static void spEnd() { if (spCh[0] < 0) return; for (int q = 0; q < 2; q++) if (spCh[q] >= 0 && !(spSeen >> q & 1)) spTap(q, 0, 0); spSeen = 0; spW += B; }
+static void spEnd() { if (spCh[0] < 0) return; for (int q = 0; q < 2; q++) if (spCh[q] >= 0 && !spSeen[q]) spTap(q, 0, 0); spSeen[0] = spSeen[1] = 0; spW += B; }
+#ifdef PULSO_VST
+// ---------- varios núcleos ----------
+// Cada canal es una tarea: sus notas, lo que recibe, sus efectos y su volumen. Un grupo espera a quienes le envían, y quien
+// usa Ducking o compresor con disparo guarda el mismo orden de siempre con ese canal. Por eso el resultado es idéntico con 1 o con 12 hilos.
+static void (*par_)(int n, void (*f)(int)) = 0; static double (*rel_)() = 0; static int parF = 0, parOn = 0; static float trab = 0;
+struct Ent { int de, k, sig; }; static Ent en_[1 << 16]; static int enN, inH[CN], inT[CN], vh[CN], vT_[CN], vsig[VN], lvl[CN], posO[CN], tar[CN], nTar; static double tP;
+static void suma(Ent &e, float *DL, float *DR, int *us) { // lo que un canal le envía a otro
+  int i = e.de, k = e.k, d = sd[i][k]; Ch &c = C[i]; if (!c.used) return; float a = sG[i][d], b = a + (sT[i][d] - a) * .2f, h = (b - a) / B; if (ab(b) < 1e-5f) b = 0; sG[i][d] = b; if (!DL || (a == 0 && b == 0)) return;
+  if (us && !*us) { for (int j = 0; j < B; j++) DL[j] = DR[j] = 0; *us = 2; }
+  if (a == 1 && b == 1) for (int j = 0; j < B; j++) { DL[j] += c.L[j]; DR[j] += c.R[j]; } else for (int j = 0; j < B; j++) { float g = a + h * j; DL[j] += c.L[j] * g; DR[j] += c.R[j] * g; }
+}
+static void vozC(V &v, double t0) {
+  int o = v.t > t0 ? (int)((v.t - t0) * SR + .5) : 0; if (o >= B) o = B - 1; Ch &c = C[v.ch]; int us = c.used;
+  float gl[B], gr[B], *cL = c.L, *cR = c.R; const float pn = v.pn; if (pn != 0) for (int j = 0; j < B; j++) { gl[j] = cL[j]; gr[j] = cR[j]; cL[j] = cR[j] = 0; }
+  if (v.k == SYN) syn(v, o); else if (v.k == PRI) pri(v, o); else if (v.k == MAR) mar(v, o); else if (v.k == PNO) pno(v, o); else smp(v, o);
+  if (pn != 0) { float a = mn(1, 1 - pn), b = mn(1, 1 + pn); for (int j = 0; j < B; j++) { cL[j] = gl[j] + cL[j] * a; cR[j] = gr[j] + cR[j] * b; } }
+  c.used = us;
+}
+static void canal(int i) {
+  const double t0 = tP; Ch &c = C[i]; const u32 rg = rs; rs = c.rs; double r0 = rel_ ? rel_() : 0;
+  for (int q = vh[i]; q >= 0; q = vsig[q]) vozC(vs_[q], t0);
+  for (int e = inH[i]; e >= 0; e = en_[e].sig) suma(en_[e], c.L, c.R, &c.used);
+  if (!c.used) { if (c.scn) for (float &x : c.sc) x = 0; c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; rs = rg; return; }
+  if (vi_[i] && vst_.juntar) vst_.juntar(vi_[i] - 1, c.L, c.R);
+    vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on && c.fx[f].type == SPEC) { if (i == spCh[0] && spAt == f) spTap(0, c.L, c.R); } else if (c.fx[f].on) { vis = i == scopeCh && (visFx < 0 || visFx == f); fx(c.fx[f], c.L, c.R); } smooth(c); if (c.scn) { c.scn = 0; for (int j = 0; j < 16; j++) c.sc[j] = peak2(c.L + j * 8, c.R + j * 8, 8); }
+    if (c.det) { // golpes dentro de un audio, sobre todo en graves
+      c.det = 0; float k = 1 - ex(-ISR * 6.2831853f * 160), r1 = ex(-ISR / .03f), up = 1 - ex(-ISR / .03f), dn = 1 - ex(-ISR / .12f); for (int j = 0; j < B; j++) {
+        float x = (c.L[j] + c.R[j]) * .5f; c.dl1 += (x - c.dl1) * k; c.dl2 += (c.dl1 - c.dl2) * k; float v = ab(c.dl2) + ab(x) * .12f; c.de1 = mx(v, c.de1 * r1); double T = t0 + j * (double)ISR;
+        if (c.de1 > c.de2 * 2 + .012f && T - c.trg > .1) { c.trg0 = c.trg; c.trg = T; } c.de2 += (c.de1 - c.de2) * (c.de1 > c.de2 ? up : dn);
+      }
+    }
+    float g0 = c.g * c.ga, p0 = c.pan; c.g += (c.gT - c.g) * .2f; c.ga += (c.gaT - c.ga) * .3f; c.pan += (c.pT - c.pan) * .2f; if (ab(c.g) < 1e-6f) c.g = 0; float dg = (c.g * c.ga - g0) / B, x = c.pan <= 0 ? c.pan + 1 : c.pan, a = sn(x * .25f + .25f), b = sn(x * .25f), pk = 0, pa = 0, pb = 0; (void)p0;
+    for (int j = 0; j < B; j++) {
+      float g = g0 + dg * j, l = c.L[j], r = c.R[j], y, z; if (c.pan <= 0) { y = l + r * a; z = r * b; } else { y = l * a; z = r + l * b; }
+      y *= g; z *= g; c.L[j] = y; c.R[j] = z; pa = mx(pa, ab(y)); pb = mx(pb, ab(z));
+    }
+    pk = mx(pa, pb); c.pl = mx(c.pl, pa); c.pr = mx(c.pr, pb);
+#ifdef PULSO_VST
+    if (dl_[i].n) { Dl &q = dl_[i]; for (int j = 0; j < B; j++) { float l = q.b[q.p], r = q.b[q.p + 1]; q.b[q.p] = c.L[j]; q.b[q.p + 1] = c.R[j]; c.L[j] = l; c.R[j] = r; if ((q.p += 2) >= q.n * 2) q.p = 0; } }
+#endif
+    c.peak = mx(c.peak, pk); c.idle = pk > 1e-5f ? 0 : c.idle + B * ISR;
+    if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
+    if (i == spCh[0] && spAt < 0) spTap(0, c.L, c.R); if (i == spCh[1]) spTap(1, c.L, c.R);
+
+  c.rs = rs; rs = rg; if (rel_) { float d = (float)(rel_() - r0); c.cost += (d - c.cost) * .2f; }
+}
+static void canalT(int q) { canal(tar[q]); }
+static void repartir(double t0) {
+  tP = t0; for (int i = 0; i < nM; i++) { vh[i] = inH[i] = posO[i] = -1; lvl[i] = 0; } enN = 0; for (int q = 0; q < nO; q++) posO[ord_[q]] = q;
+  for (V &v : vs) if (v.k) { const int id = (int)(&v - vs_); // el metrónomo y los avisos a los plugins van primero, en orden
+    if (v.k == CLK) { int o = v.t > t0 ? (int)((v.t - t0) * SR + .5) : 0; for (; o < B; o++) { v.lf += v.n * ISR; v.e += ISR; kl[o] += sn(v.lf - (int)v.lf) * .35f * ex(-v.e * 117); } if (v.e > .06f || v.bye) v.k = 0; continue; }
+    if (v.k == VSN) { int o = v.t > t0 ? (int)((v.t - t0) * SR + .5) : 0; vsn(v, o >= B ? B - 1 : o, t0); continue; }
+    if (posO[v.ch] < 0) { vozC(v, t0); continue; } // canal sin salida
+    vsig[id] = -1; if (vh[v.ch] < 0) vh[v.ch] = id; else vsig[vT_[v.ch]] = id; vT_[v.ch] = id; }
+  vx.muestra = (long long)(t0 * SR + .5); vx.tocando = btOn; if (btOn) { vx.tempo = 15 / bt.sp; vx.ppq = (bt.s + (t0 - bt.t) / bt.sp) * .25; } else vx.tempo = 15 / SPS;
+  for (int i = 0; i < nC; i++) if (vi_[i] && C[i].used && vst_.tocar) vst_.tocar(vi_[i] - 1, vx);
+  // quién espera a quién
+  static int atr[CN]; int nA = 0, top = 0; for (int q = 0; q < nO; q++) { const int i = ord_[q]; Ch &c = C[i]; int des[2 * FN], nd = 0;
+    for (int f = 0; f < c.nfx; f++) if (c.fx[f].on && (c.fx[f].type == DUCK || c.fx[f].type == CPX)) { int z = (int)c.fx[f].m[c.fx[f].type == DUCK ? 6 : 8]; if (z < 0 || z >= nM || z == i || posO[z] < 0) continue; if (posO[z] < q) { if (lvl[z] >= lvl[i]) lvl[i] = lvl[z] + 1; } else des[nd++] = z; }
+    const int l = lvl[i]; if (l > top) top = l; for (int k = 0; k < nd; k++) if (lvl[des[k]] <= l) lvl[des[k]] = l + 1;
+    for (int k = 0; k < ns[i]; k++) { const int d = sd[i][k]; if (d != MASTER && posO[d] <= q) { if (nA < CN) atr[nA++] = i; continue; } if (d != MASTER && lvl[d] <= l) lvl[d] = l + 1; if (enN >= (1 << 16)) continue; en_[enN] = {i, k, -1}; if (inH[d] < 0) inH[d] = enN; else en_[inT[d]].sig = enN; inT[d] = enN++; } }
+  static int cab[CN + 2], lis[CN]; for (int l = 0; l <= top + 1; l++) cab[l] = 0; for (int q = 0; q < nO; q++) cab[lvl[ord_[q]] + 1]++; for (int l = 0; l <= top; l++) cab[l + 1] += cab[l]; { static int pu[CN + 2]; for (int l = 0; l <= top; l++) pu[l] = cab[l]; for (int q = 0; q < nO; q++) lis[pu[lvl[ord_[q]]]++] = ord_[q]; }
+  float w = 0; for (int l = 0; l <= top; l++) { nTar = 0; float wl = 0;
+    for (int q = cab[l]; q < cab[l + 1]; q++) { const int i = lis[q]; if (!C[i].used && vh[i] < 0 && inH[i] < 0) { canal(i); continue; } tar[nTar++] = i; wl += C[i].cost; }
+    if (par_ && parOn && nTar > 1 && wl > 1.5e-5f) { // primero lo más pesado: así todos terminan casi a la vez
+      for (int a = 1; a < nTar; a++) { const int x = tar[a]; const float cx = C[x].cost; int b = a - 1; while (b >= 0 && C[tar[b]].cost < cx) { tar[b + 1] = tar[b]; b--; } tar[b + 1] = x; }
+      par_(nTar, canalT);
+    } else for (int q = 0; q < nTar; q++) canal(tar[q]);
+    for (int q = 0; q < nTar; q++) w += C[tar[q]].cost; }
+  trab += (w - trab) * .05f; const float u = trab / (B * ISR); parOn = parF || (parOn ? u > .06f : u > .12f);
+  Ch &M = C[MASTER]; for (int e = inH[MASTER]; e >= 0; e = en_[e].sig) suma(en_[e], M.L, M.R, 0);
+  for (int q = 0; q < nA; q++) { const int i = atr[q]; if (q && atr[q - 1] == i) continue; for (int k = 0; k < ns[i]; k++) { const int d = sd[i][k]; if (d != MASTER && posO[d] <= posO[i]) { Ent e = {i, k, -1}; suma(e, 0, 0, 0); } } }
+  for (int q = 0; q < nO; q++) { const int i = ord_[q]; if (C[i].used) for (int k = 0; k < ns[i]; k++) if (sG[i][sd[i][k]] == 0 && sT[i][sd[i][k]] == 0) sd[i][k--] = sd[i][--ns[i]]; }
+  if (sdu || sdn) slid();
+}
+#endif
 EX void process(double t0) {
   now0 = t0; ramps();
   // en silencio no se calcula nada
@@ -918,27 +1000,20 @@ EX void process(double t0) {
     c.used = a ? 2 : 0; if (a) for (int j = 0; j < B; j++) c.L[j] = c.R[j] = 0; }
   Ch &M = C[MASTER]; for (int j = 0; j < B; j++) M.L[j] = M.R[j] = kl[j] = 0;
   if (sdn) slides(t0); else if (sdu) for (V &v : vs) v.nd = v.ki = 0; sdu = sdn;
+#ifdef PULSO_VST
+  repartir(t0);
+#else
   for (V &v : vs) if (v.k) {
     int o = v.t > t0 ? (int)((v.t - t0) * SR + .5) : 0; if (o >= B) o = B - 1; int us = C[v.ch].used;
     float gl[B], gr[B], *cL = C[v.ch].L, *cR = C[v.ch].R; const float pn = v.k == CLK ? 0 : v.pn; if (pn != 0) for (int j = 0; j < B; j++) { gl[j] = cL[j]; gr[j] = cR[j]; cL[j] = cR[j] = 0; } // solo las notas con paneo propio
     if (v.k == SYN) syn(v, o); else if (v.k == PRI) pri(v, o); 
-#ifdef PULSO_VST
-    else if (v.k == VSN) vsn(v, o, t0);
-#endif
     else if (v.k == MAR) mar(v, o); else if (v.k == PNO) pno(v, o); else if (v.k == CLK) { for (; o < B; o++) { v.lf += v.n * ISR; v.e += ISR; kl[o] += sn(v.lf - (int)v.lf) * .35f * ex(-v.e * 117); } if (v.e > .06f || v.bye) v.k = 0; } else smp(v, o);
     if (pn != 0) { float a = mn(1, 1 - pn), b = mn(1, 1 + pn); for (int j = 0; j < B; j++) { cL[j] = gl[j] + cL[j] * a; cR[j] = gr[j] + cR[j] * b; } }
     C[v.ch].used = us;
   }
   if (sdu || sdn) slid();
-#ifdef PULSO_VST
-  vx.muestra = (long long)(t0 * SR + .5); vx.tocando = btOn; if (btOn) { vx.tempo = 15 / bt.sp; vx.ppq = (bt.s + (t0 - bt.t) / bt.sp) * .25; } else vx.tempo = 15 / SPS;
-  for (int i = 0; i < nC; i++) if (vi_[i] && C[i].used && vst_.tocar) vst_.tocar(vi_[i] - 1, vx);
-#endif
   for (int q = 0; q < nO; q++) {
     int i = ord_[q]; Ch &c = C[i]; if (!c.used) { if (c.scn) for (float &x : c.sc) x = 0; c.g = c.gT; c.ga = c.gaT; c.pan = c.pT; for (int k = 0; k < ns[i]; k++) sG[i][sd[i][k]] = sT[i][sd[i][k]]; continue; }
-#ifdef PULSO_VST
-    if (vi_[i] && vst_.juntar) vst_.juntar(vi_[i] - 1, c.L, c.R);
-#endif
     vis = i == scopeCh; if (vis) { tIn = tOut = 0; dkPh = -1; dkG = 1; } for (int f = 0; f < c.nfx; f++) if (c.fx[f].on && c.fx[f].type == SPEC) { if (i == spCh[0] && spAt == f) spTap(0, c.L, c.R); } else if (c.fx[f].on) { vis = i == scopeCh && (visFx < 0 || visFx == f); fx(c.fx[f], c.L, c.R); } smooth(c); if (c.scn) { c.scn = 0; for (int j = 0; j < 16; j++) c.sc[j] = peak2(c.L + j * 8, c.R + j * 8, 8); }
     if (c.det) { // golpes dentro de un audio, sobre todo en graves
       c.det = 0; float k = 1 - ex(-ISR * 6.2831853f * 160), r1 = ex(-ISR / .03f), up = 1 - ex(-ISR / .03f), dn = 1 - ex(-ISR / .12f); for (int j = 0; j < B; j++) {
@@ -952,9 +1027,6 @@ EX void process(double t0) {
       y *= g; z *= g; c.L[j] = y; c.R[j] = z; pa = mx(pa, ab(y)); pb = mx(pb, ab(z));
     }
     pk = mx(pa, pb); c.pl = mx(c.pl, pa); c.pr = mx(c.pr, pb);
-#ifdef PULSO_VST
-    if (dl_[i].n) { Dl &q = dl_[i]; for (int j = 0; j < B; j++) { float l = q.b[q.p], r = q.b[q.p + 1]; q.b[q.p] = c.L[j]; q.b[q.p + 1] = c.R[j]; c.L[j] = l; c.R[j] = r; if ((q.p += 2) >= q.n * 2) q.p = 0; } }
-#endif
     for (int k = 0; k < ns[i]; k++) {
       int d = sd[i][k]; float a = sG[i][d], b = a + (sT[i][d] - a) * .2f, h = (b - a) / B; if (ab(b) < 1e-5f) b = 0; sG[i][d] = b; if (a == 0 && b == 0) { if (sT[i][d] == 0) sd[i][k--] = sd[i][--ns[i]]; continue; }
       Ch &D = C[d]; if (d != MASTER && !D.used) { for (int j = 0; j < B; j++) D.L[j] = D.R[j] = 0; D.used = 2; }
@@ -964,6 +1036,7 @@ EX void process(double t0) {
     if (i == scopeCh) for (int j = 0; j < B; j++) scope[scopeW + j] = (c.L[j] + c.R[j]) * .5f;
     if (i == spCh[0] && spAt < 0) spTap(0, c.L, c.R); if (i == spCh[1]) spTap(1, c.L, c.R);
   }
+#endif
   if (scopeCh >= 0 && scopeCh != MASTER && !C[scopeCh].used) for (int j = 0; j < B; j++) scope[scopeW + j] = 0;
   static float own = 1; int lf = M.nfx - 1; while (lf >= 0 && (!M.fx[lf].on || M.fx[lf].type == NIV || M.fx[lf].type == SPEC)) lf--; int lt = lf < 0 ? 0 : M.fx[lf].type; bool cap = raw_ || lt == LIM || lt == CLIP || (lt == CPX && M.fx[lf].m[6] <= 0);
   float g0 = M.g * M.ga * own; M.g += (M.gT - M.g) * .2f; M.ga += (M.gaT - M.ga) * .3f; own += ((cap && !raw_ ? 1.345f : 1) - own) * .2f; float dg = (M.g * M.ga * own - g0) / B, pk = 0, pa = 0, pb = 0; for (int j = 0; j < B; j++) { float g = g0 + dg * j; M.L[j] *= g; M.R[j] *= g; }

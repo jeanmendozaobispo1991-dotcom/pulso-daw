@@ -1,6 +1,7 @@
 #include "puente.h"
 #define PULSO_VST 1
 #include "nativo.h"
+#include "hilos.h"
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -23,7 +24,8 @@ struct Puente {
   Puente(uint8_t *mem, float s, int v) : m(mem), h(s, v), sr(s), I((A32 *)mem), hora((std::atomic<double> *)mem + F_HORA) {}
 };
 Puente *pu_nuevo(uint8_t *mem, float sr, int voces) {
-  memset(mem, 0, CAB); Puente *p = new Puente(mem, sr, voces); p->I[I_ORD] = ORD; p->I[I_MED] = MED; p->I[I_SR] = (uint32_t)sr; p->I[I_MODO] = 1; p->lis.reserve(256); p->hechas.reserve(256); p->h.basura.reserve(1024); return p;
+  hilos_iniciar(0); par_ = hilos_par; rel_ = hilos_reloj;
+  memset(mem, 0, CAB); Puente *p = new Puente(mem, sr, voces); p->I[I_ORD] = ORD; p->I[I_MED] = MED; p->I[I_SR] = (uint32_t)sr; p->I[I_MODO] = 1; p->I[I_NUC] = hilos_total(); p->lis.reserve(256); p->hechas.reserve(256); p->h.basura.reserve(1024); return p;
 }
 void pu_reinicio(Puente *p) { std::lock_guard<std::mutex> a(p->mp), b(p->mo); p->I[I_OW] = 0; p->I[I_OR] = 0; p->I[I_MR] = p->I[I_MW].load(); p->parte.clear(); p->falta = 0; p->cab = true; p->rein = true; for (auto &o : p->lis) p->hechas.push_back(std::move(o)); p->lis.clear(); }
 static void soltar(Puente *p) { // libera lo que el audio ya no usa
@@ -32,9 +34,9 @@ static void soltar(Puente *p) { // libera lo que el audio ya no usa
 static bool envio(Puente *p, const char *q, const float *a, uint32_t n) { // manda un resultado y espera a que haya lugar
   for (int i = 0; i < 5000; i++) { uint32_t w = p->I[I_MW].load(std::memory_order_relaxed), rd = p->I[I_MR].load(std::memory_order_acquire); Sal s{p->m + CAB + ORD, w + 4, rd + MED}; s.lista(2); s.u8(5); s.u32_(1); s.b(q, 1); s.floats(a, n); while (!s.mal && (s.w & 3)) s.u8(0); if (!s.mal) { uint32_t f = s.w; s.w = w; s.u32_(f - w - 4); p->I[I_MW].store(f, std::memory_order_release); return true; } std::this_thread::sleep_for(std::chrono::milliseconds(2)); } return false; }
 static void fuera(Puente *p, const Val &x) {
-  const std::string &k = x.a[0].s; if (k == "fuera") { p->h.limpiar(); p->nc = 0; if (x.a[1].i()) { p->t0 = p->t; p->t = 0; vTope(VN); } else p->t = p->t0; }
+  const std::string &k = x.a[0].s; if (k == "fuera") { p->h.limpiar(); p->nc = 0; if (x.a[1].i()) { p->t0 = p->t; p->t = 0; vTope(VN); parF = 1; } else { p->t = p->t0; parF = 0; } }
   else if (k == "lmq") envio(p, "l", lmP(), 13);
-  else for (int n = x.a[1].i(), i = 0; i < n && p->viva;) { static float a[64 * B * 2]; int c = n - i < 64 ? n - i : 64; for (int q = 0; q < c; q++) { p->h.correr(p->t); p->t += B / (double)p->sr; float *l = outL(), *r = outR(), *o = a + q * B * 2; for (int j = 0; j < B; j++) { o[j * 2] = l[j]; o[j * 2 + 1] = r[j]; } } i += c; p->viva = envio(p, "a", a, c * B * 2); }
+  else for (int n = x.a[1].i(), i = 0; i < n && p->viva;) { static float a[64 * B * 2]; int c = n - i < 64 ? n - i : 64; for (int q = 0; q < c; q++) { p->h.correr(p->t); p->t += B / (double)p->sr; float *l = outL(), *r = outR(), *o = a + q * B * 2; for (int j = 0; j < B; j++) { o[j * 2] = l[j]; o[j * 2 + 1] = r[j]; } } i += c; hilos_soltar(); p->viva = envio(p, "a", a, c * B * 2); }
 }
 static void ordenes(Puente *p) {
   std::unique_lock<std::mutex> l(p->mo, std::try_to_lock); if (!l) return; // si justo se está entregando algo, se toma en la vuelta siguiente
@@ -69,6 +71,7 @@ void pu_audio(Puente *p, float *lr, int n) {
     }
     int c = p->nc < n ? p->nc : n; memcpy(lr, p->cola + (B - p->nc) * 2, c * 8); if (p->g) for (int i = 0; i < c * 2 && *p->gn < p->gm; i++) p->g[(*p->gn)++] = lr[i]; lr += c * 2; n -= c; p->nc -= c;
   }
+  hilos_soltar();
 }
 double pu_hora(Puente *p) { return p->t - p->nc / (double)p->sr; }
 void pu_vst(const VGan &g) { vst_ = g; }
