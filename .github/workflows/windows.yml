@@ -122,6 +122,7 @@ jobs:
           Set-Content "$d\Roto.vst3" 'esto no es un plugin'
           mkdir 'C:\Musica\Mis plugins' -Force | Out-Null; Move-Item "$d\Surge XT Effects.vst3" 'C:\Musica\Mis plugins\'; mkdir 'C:\Program Files\VSTPlugins' -Force | Out-Null; Set-Content 'C:\Program Files\VSTPlugins\viejo.dll' 'x'
           Remove-Item "$env:LOCALAPPDATA\Pulso\plugins.txt", "$env:LOCALAPPDATA\Pulso\escaneo.txt", "$env:LOCALAPPDATA\Pulso\carpetas.txt" -ErrorAction SilentlyContinue
+          $mu = New-Object byte[] 100; foreach ($d in 1..200) { [IO.Directory]::CreateDirectory("C:\Muchos\Pack $($d % 20)\Sub $d") | Out-Null; foreach ($i in 1..100) { [IO.File]::WriteAllBytes("C:\Muchos\Pack $($d % 20)\Sub $d\Kick $i.wav", $mu) } }
           mkdir 'C:\Mis samples #1\Kicks ñ' -Force | Out-Null; Copy-Item C:\Windows\Media\*.wav 'C:\Mis samples #1\Kicks ñ' -ErrorAction SilentlyContinue; Copy-Item windows\prueba.json 'C:\Mis samples #1\no.txt'; mkdir 'C:\Otra carpeta' -Force | Out-Null; Copy-Item C:\Windows\Media\*.wav 'C:\Otra carpeta' -ErrorAction SilentlyContinue; if (-not (Test-Path 'C:\Otra carpeta\*.wav')) { [IO.File]::WriteAllBytes('C:\Otra carpeta\a.wav', (New-Object byte[] 2000)); [IO.File]::WriteAllBytes('C:\Mis samples #1\Kicks ñ\a.wav', (New-Object byte[] 2000)) }
           Copy-Item windows\prueba_vst.js "$env:LOCALAPPDATA\Programs\Pulso\"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
